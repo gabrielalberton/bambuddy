@@ -21,6 +21,7 @@ import time
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel
 
 from backend.app.core import database
 from backend.app.core.auth import (
@@ -31,6 +32,7 @@ from backend.app.core.auth import (
 )
 from backend.app.core.permissions import Permission
 
+from . import calib
 from .hub import MAX_CLIENTS, data_dir, get_hub
 
 router = APIRouter(prefix="/custom/twin", tags=["custom-twin"])
@@ -132,6 +134,45 @@ async def twin_reference(printer_id: int, _=RequirePrinterPermissionIfAuthEnable
         if (printer.model or "").strip().upper() not in A1_MODELS:
             raise HTTPException(400, "Reference movement is only supported on the A1")
     return {"position": await move_to_reference(printer_manager, printer_id)}
+
+
+class CalibrateStart(BaseModel):
+    confirm_clear: bool = False
+
+
+@router.get("/{printer_id}/calibrate-pose")
+async def twin_calibrate_status(printer_id: int, _=RequirePrinterPermissionIfAuthEnabled(Permission.CAMERA_VIEW)):
+    """Estado/progresso da recalibração da pose da câmera (serviço do host)."""
+    await _printer_or_404(printer_id)
+    if printer_id != calib.VISION_PRINTER_ID:
+        raise HTTPException(404, "Not available for this printer")
+    return await calib.ask({"cmd": "status"})
+
+
+@router.post("/{printer_id}/calibrate-pose")
+async def twin_calibrate_start(
+    printer_id: int, body: CalibrateStart, _=RequirePrinterPermissionIfAuthEnabled(Permission.PRINTERS_CONTROL)
+):
+    """Inicia a recalibração (move a A1: homing + 12 paradas + varredura de Y). Exige `confirm_clear` = placa limpa."""
+    from backend.app.services.printer_manager import printer_manager
+
+    await _printer_or_404(printer_id)
+    if body.confirm_clear is not True:
+        raise HTTPException(400, "Confirm that the build plate is clear")
+    calib.check_can_start(printer_manager, printer_id)
+    out = await calib.ask({"cmd": "start", "confirm_clear": True})
+    if not out.get("ok"):
+        raise HTTPException(409, out.get("message") or out.get("error") or "Could not start")
+    return out
+
+
+@router.post("/{printer_id}/calibrate-pose/cancel")
+async def twin_calibrate_cancel(printer_id: int, _=RequirePrinterPermissionIfAuthEnabled(Permission.PRINTERS_CONTROL)):
+    await _printer_or_404(printer_id)
+    out = await calib.ask({"cmd": "cancel"})
+    if not out.get("ok"):
+        raise HTTPException(409, "No calibration is running")
+    return out
 
 
 @router.get("/{printer_id}/health")

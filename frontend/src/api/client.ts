@@ -260,6 +260,22 @@ async function uploadSpoolsCsv<T>(file: File, dryRun: boolean): Promise<T> {
 // POST /printers/{id}/camera/diagnose; the frontend modal renders one
 // row per stage and looks up the summary code in i18n for the user-
 // facing remediation hint.
+export interface TwinCalibration {
+  state: 'idle' | 'running' | 'done' | 'error' | 'cancelled';
+  step: string | null;
+  step_label: string | null;
+  run: string | null;
+  finished_at: number | null;
+  pct: number;
+  elapsed_s: number | null;
+  message: string;
+  error: string | null;
+  steps: { id: string; label: string }[];
+  log: string[];
+  report?: { deslocamento?: { resumo?: string }; y_res_med_mm?: number; res_px_med?: number } | null;
+  last?: { state: string; finished_at: number | null; message: string; error: string | null } | null;
+}
+
 export interface CameraDiagnoseStage {
   name: 'tcp_reachable' | 'first_frame' | 'live_stream_active';
   status: 'ok' | 'failed' | 'skipped';
@@ -5568,6 +5584,15 @@ export const api = {
 
   moveToTwinReference: (printerId: number) =>
     request<{ position: { x: number; y: number; z: number } }>(`/custom/twin/${printerId}/reference`, { method: 'POST' }),
+
+  getTwinCalibration: (printerId: number) => request<TwinCalibration>(`/custom/twin/${printerId}/calibrate-pose`),
+  startTwinCalibration: (printerId: number) =>
+    request<{ ok: boolean; run: string }>(`/custom/twin/${printerId}/calibrate-pose`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm_clear: true }),
+    }),
+  cancelTwinCalibration: (printerId: number) =>
+    request<{ ok: boolean }>(`/custom/twin/${printerId}/calibrate-pose/cancel`, { method: 'POST' }),
 
   // Chamber Light Control
   setChamberLight: (printerId: number, on: boolean) =>

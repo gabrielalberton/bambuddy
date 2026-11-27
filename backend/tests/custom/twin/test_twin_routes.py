@@ -53,9 +53,16 @@ async def _camera_token(client: AsyncClient, jwt: str) -> str:
 def test_twin_routes_before_spa_catch_all():
     paths = [getattr(r, "path", "") for r in app.router.routes]
     twin = [r for r in app.router.routes if getattr(r, "path", "").startswith(BASE)]
-    assert len(twin) == 5
+    assert len(twin) == 8
     for r in twin:
-        expected = {"POST"} if r.path.endswith("/reference") else {"GET", "HEAD"}
+        post_only = r.path.endswith(("/reference", "/calibrate-pose/cancel"))
+        expected = (
+            {"POST"}
+            if post_only
+            else {"GET", "HEAD", "POST"}
+            if r.path.endswith("/calibrate-pose")
+            else {"GET", "HEAD"}
+        )
         assert r.methods <= expected, r.path
         assert paths.index(r.path) < paths.index("/{full_path:path}")
 
@@ -209,3 +216,102 @@ async def test_sse_stream_sends_only_whitelisted_state(async_client: AsyncClient
     await it.aclose()
     assert len(hub.clients) == 0
     client.assert_never_published()
+
+
+async def test_calibrate_pose_routes_permissions_and_guards(async_client: AsyncClient, printer_factory, monkeypatch):
+    from fastapi import HTTPException
+
+    from backend.app.custom.twin import calib
+
+    a1 = await printer_factory(model="A1")
+    path = f"{BASE}/{a1.id}/calibrate-pose"
+    sent = []
+
+    async def fake_ask(req, timeout=5.0):
+        sent.append(req)
+        return {"ok": True, "run": "r"} if req["cmd"] == "start" else {"ok": True, "state": "idle"}
+
+    monkeypatch.setattr(calib, "ask", fake_ask)
+    states = {"state": "IDLE"}
+
+    def fake_client(_id):
+        return SimpleNamespace(state=SimpleNamespace(connected=True, state=states["state"]))
+
+    from backend.app.services.printer_manager import printer_manager
+
+    monkeypatch.setattr(printer_manager, "get_client", fake_client)
+    admin = await _admin_jwt(async_client)
+    viewer = await _user_jwt(async_client, admin, "camviewer", ["camera:view"])
+    ah, vh = {"Authorization": f"Bearer {admin}"}, {"Authorization": f"Bearer {viewer}"}
+    # leitura: camera:view; início e cancelamento: printers:control
+    assert (await async_client.get(path, headers=vh)).status_code in (
+        200,
+        404,
+    )  # 404 se a impressora não for a 1 (id do fixture)
+    assert (await async_client.post(path, headers=vh, json={"confirm_clear": True})).status_code == 403
+    assert (await async_client.post(path + "/cancel", headers=vh)).status_code == 403
+    # sem confirmação de placa limpa: 400 e nada é enviado ao serviço
+    assert (await async_client.post(path, headers=ah, json={})).status_code == 400
+    assert (await async_client.post(path, headers=ah, json={"confirm_clear": False})).status_code == 400
+    assert not [r for r in sent if r["cmd"] == "start"]
+    # fora de IDLE/FINISH: 409
+    monkeypatch.setattr(calib, "VISION_PRINTER_ID", a1.id)
+    states["state"] = "RUNNING"
+    assert (await async_client.post(path, headers=ah, json={"confirm_clear": True})).status_code == 409
+    states["state"] = "FINISH"
+    ok = await async_client.post(path, headers=ah, json={"confirm_clear": True})
+    assert ok.status_code == 200 and ok.json()["ok"] is True
+    assert sent[-1] == {"cmd": "start", "confirm_clear": True}
+    assert (await async_client.get(path, headers=ah)).json()["state"] == "idle"
+
+    async def busy(req, timeout=5.0):
+        return {"ok": False, "error": "busy", "message": "Já existe uma calibração em andamento."}
+
+    monkeypatch.setattr(calib, "ask", busy)
+    assert (await async_client.post(path, headers=ah, json={"confirm_clear": True})).status_code == 409
+
+    async def down(req, timeout=5.0):
+        raise HTTPException(503, "Calibration service is not running")
+
+    monkeypatch.setattr(calib, "ask", down)
+    assert (await async_client.get(path, headers=ah)).status_code == 503
+
+
+async def test_calibrate_pose_only_for_the_vision_printer(async_client: AsyncClient, printer_factory):
+    other = await printer_factory(model="A1")
+    admin = await _admin_jwt(async_client)
+    from backend.app.custom.twin import calib
+
+    if other.id != calib.VISION_PRINTER_ID:
+        r = await async_client.get(f"{BASE}/{other.id}/calibrate-pose", headers={"Authorization": f"Bearer {admin}"})
+        assert r.status_code == 404
+
+
+async def test_calibrate_pose_socket_client(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    from backend.app.custom.twin import calib
+
+    sock = tmp_path / "calib.sock"
+
+    async def serve(reader, writer):
+        req = json.loads(await reader.readline())
+        writer.write(json.dumps({"echo": req}).encode() + b"\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_unix_server(serve, path=str(sock))
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_TWIN_CALIB_SOCKET", str(sock))
+    async with server:
+        assert await calib.ask({"cmd": "status"}) == {"echo": {"cmd": "status"}}
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_TWIN_CALIB_SOCKET", str(tmp_path / "missing.sock"))
+    import pytest as _pytest
+    from fastapi import HTTPException
+
+    with _pytest.raises(HTTPException) as exc:
+        await calib.ask({"cmd": "status"})
+    assert exc.value.status_code == 503
+    monkeypatch.delenv("BAMBUDDY_CUSTOM_TWIN_CALIB_SOCKET")
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_TWIN_VISION_SOCKET", "/run/a1-vision/pose.sock")
+    assert calib.socket_path() == "/run/a1-vision/calib.sock"

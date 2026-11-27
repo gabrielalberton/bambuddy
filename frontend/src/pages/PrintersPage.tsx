@@ -88,6 +88,7 @@ function dryingBlockedKey(reasons: Array<number | string> | undefined): string {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { HomingButton } from '../custom/twin/HomingButton';
+import { CalibratePoseButton } from '../custom/twin/CalibratePoseButton';
 import { anchorTwinMotion, hasTwinMovementControls, previewTwinJog, resetTwinMotion } from '../custom/twin/manualMotion';
 import { useSinglePrinter } from '../custom/useSinglePrinter';
 import { InlineCamera } from '../custom/camera/InlineCamera';
@@ -5273,6 +5274,10 @@ function PrinterCard({
                                     pending={homeAxesMutation.isPending}
                                     disabled={disabled || !IDLE_PRINTER_STATES.includes(status.state ?? '') || homeAxesMutation.isPending
                                       || xyJogMutation.isPending || bedJogMutation.isPending || extruderJogMutation.isPending}
+                                  />}
+                                  {labeledHoming && <CalibratePoseButton
+                                    printerId={printer.id}
+                                    idle={!disabled && ['IDLE', 'FINISH'].includes(status.state ?? '')}
                                   />}
                                   <div className="h-px bg-bambu-dark-tertiary" />
                                   <div className="px-3 pt-2.5 pb-3">
