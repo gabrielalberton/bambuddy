@@ -12,3 +12,9 @@ export function freshResult(c: TwinCalibration | undefined, dismissed: string | 
   return !!c && c.state !== 'idle' && c.state !== 'running' && c.run !== dismissed
     && c.finished_at != null && nowS - c.finished_at < FRESH_RESULT_S;
 }
+
+/** O botão só aparece quando a câmera foi detectada como mexida — ou enquanto há calibração, confirmação ou resultado recente a mostrar. */
+export function showCalibrateUi(c: TwinCalibration | undefined, asking: boolean, resultFresh: boolean): boolean {
+  if (!c) return false;
+  return asking || resultFresh || c.state === 'running' || c.alignment?.state === 'moved';
+}

@@ -5,14 +5,14 @@ import { render } from '../../__tests__/utils';
 import { server } from '../../__tests__/mocks/server';
 import type { TwinCalibration } from '../../api/client';
 import { CalibratePoseButton } from '../twin/CalibratePoseButton';
-import { formatElapsed, freshResult } from '../twin/calibratePose';
+import { formatElapsed, freshResult, showCalibrateUi } from '../twin/calibratePose';
 
 const URL = '/api/v1/custom/twin/1/calibrate-pose';
 const STEPS = [{ id: 'home', label: 'Homing da A1' }];
 function snap(over: Partial<TwinCalibration> = {}): TwinCalibration {
   return {
     state: 'idle', step: null, step_label: null, run: null, finished_at: null, pct: 0, elapsed_s: null,
-    message: '', error: null, steps: STEPS, log: [], report: null, ...over,
+    message: '', error: null, steps: STEPS, log: [], report: null, alignment: { state: 'moved', since: 1, age_s: 3 }, ...over,
   };
 }
 
@@ -35,6 +35,23 @@ describe('CalibratePoseButton', () => {
     expect((go as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(go);
     await waitFor(() => expect(started).toBe(1));
+  });
+
+  it('stays hidden while the camera is still aligned or its state is unknown, and appears once it moved', async () => {
+    server.use(http.get(URL, () => HttpResponse.json(snap({ alignment: { state: 'ok', since: 1, age_s: 3 } }))));
+    const ok = render(<CalibratePoseButton printerId={1} idle />);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(ok.container.textContent).toBe('');
+    ok.unmount();
+    server.use(http.get(URL, () => HttpResponse.json(snap({ alignment: { state: 'unknown', since: null, age_s: null } }))));
+    const unknown = render(<CalibratePoseButton printerId={1} idle />);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(unknown.container.textContent).toBe('');
+    unknown.unmount();
+    server.use(http.get(URL, () => HttpResponse.json(snap())));
+    render(<CalibratePoseButton printerId={1} idle />);
+    expect(await screen.findByRole('button', { name: /Calibrar câmera pose|Calibrate camera pose/ })).not.toBeNull();
+    expect(screen.getByText(/parece ter sido movida|seems to have moved/)).not.toBeNull();
   });
 
   it('is disabled while the printer is busy and hidden when the service is unavailable', async () => {
@@ -82,5 +99,10 @@ describe('calibration helpers', () => {
     expect(freshResult(snap({ state: 'done', run: 'a', finished_at: 1000 }), 'a', 1100)).toBe(false);
     expect(freshResult(snap({ state: 'done', run: 'a', finished_at: 1000 }), null, 5000)).toBe(false);
     expect(freshResult(snap({ state: 'running' }), null, 0)).toBe(false);
+    expect(showCalibrateUi(undefined, false, false)).toBe(false);
+    expect(showCalibrateUi(snap({ alignment: { state: 'ok', since: 1, age_s: 1 } }), false, false)).toBe(false);
+    expect(showCalibrateUi(snap({ alignment: { state: 'unknown', since: null, age_s: null } }), false, false)).toBe(false);
+    expect(showCalibrateUi(snap({ alignment: { state: 'ok', since: 1, age_s: 1 } }), true, false)).toBe(true);
+    expect(showCalibrateUi(snap({ state: 'running', alignment: { state: 'ok', since: 1, age_s: 1 } }), false, false)).toBe(true);
   });
 });

@@ -5,7 +5,7 @@ import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useTwinStrings } from './i18n';
-import { formatElapsed, freshResult } from './calibratePose';
+import { formatElapsed, freshResult, showCalibrateUi } from './calibratePose';
 
 /**
  * Botão "Calibrar câmera pose": o serviço do host refaz a pose da câmera (A1 faz homing e 12 paradas + varredura de Y,
@@ -45,9 +45,13 @@ export function CalibratePoseButton({ printerId, idle }: { printerId: number; id
 
   const running = data.state === 'running';
   const showResult = freshResult(data, dismissed, Date.now() / 1000);
+  if (!showCalibrateUi(data, asking, showResult)) return null;
   const tone = data.state === 'done' ? 'text-emerald-600 dark:text-emerald-400' : data.state === 'error' ? 'text-red-600 dark:text-red-400' : 'text-bambu-gray';
   return (
     <div className="mx-3 mb-2.5 space-y-2">
+      {!running && !asking && data.alignment?.state === 'moved' && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">{s.calibrateMoved}</p>
+      )}
       {!running && !asking && (
         <button
           type="button"

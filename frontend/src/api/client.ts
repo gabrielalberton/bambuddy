@@ -272,6 +272,7 @@ export interface TwinCalibration {
   error: string | null;
   steps: { id: string; label: string }[];
   log: string[];
+  alignment?: { state: 'ok' | 'moved' | 'unknown'; since: number | null; age_s: number | null };
   report?: { deslocamento?: { resumo?: string }; y_res_med_mm?: number; res_px_med?: number } | null;
   last?: { state: string; finished_at: number | null; message: string; error: string | null } | null;
 }
