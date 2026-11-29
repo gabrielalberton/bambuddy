@@ -227,6 +227,7 @@ class TwinHub:
 
         from backend.app.api.routes.library import to_absolute_path
         from backend.app.core import database
+        from backend.app.main import _normalise_subtask_name, running_print_archive
         from backend.app.models.archive import PrintArchive
         from backend.app.models.library import LibraryFile
         from backend.app.services.printer_manager import resolve_plate_id
@@ -234,11 +235,11 @@ class TwinHub:
         st = self._client.state if self._client is not None else None
         plate = None
         want = norm_name(name)
+        echoed = _normalise_subtask_name(want)
         async with database.async_session() as db:
             archive = None
             if st is not None:
                 plate = resolve_plate_id(st)
-                from backend.app.main import running_print_archive
 
                 try:
                     archive = await running_print_archive(db, self.printer_id, st, printing_only=False, by_name=True)
@@ -257,9 +258,13 @@ class TwinHub:
                     .scalars()
                     .all()
                 )
-                archive = next(
-                    (a for a in rows if want in (norm_name(a.print_name or ""), norm_name(a.filename or ""))), None
-                )
+                archive_names = [(a, (norm_name(a.print_name or ""), norm_name(a.filename or ""))) for a in rows]
+                archive = next((a for a, names in archive_names if want in names), None)
+                if archive is None and echoed:
+                    # O firmware pode trocar os espaços por underscores antes de enviar o ID do job.
+                    archive = next(
+                        (a for a, names in archive_names if echoed in map(_normalise_subtask_name, names)), None
+                    )
             if archive is not None:
                 p = to_absolute_path(archive.file_path)
                 if p and p.is_file() and str(p).lower().endswith(".3mf"):
@@ -267,11 +272,12 @@ class TwinHub:
                     return p, f"archive:{archive.id}", plate or archive.plate_id
             if want:
                 files = (await db.execute(LibraryFile.active().limit(2000))).scalars().all()
-                cands = [f for f in files if norm_name(f.filename or "") == want] or [
-                    f
-                    for f in files
-                    if (n := norm_name(f.filename or "")) and (want.startswith(n) or n.startswith(want))
-                ]
+                file_names = [(f, norm_name(f.filename or "")) for f in files]
+                cands = (
+                    [f for f, n in file_names if n == want]
+                    or [f for f, n in file_names if echoed and _normalise_subtask_name(n) == echoed]
+                    or [f for f, n in file_names if n and (want.startswith(n) or n.startswith(want))]
+                )
                 for f in cands:
                     p = to_absolute_path(f.file_path)
                     if p and p.is_file() and str(p).lower().endswith(".3mf"):

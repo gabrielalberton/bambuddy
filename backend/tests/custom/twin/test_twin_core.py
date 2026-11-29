@@ -309,6 +309,37 @@ async def test_twin_reopens_archived_plate_when_firmware_only_reports_3mf(tmp_pa
         await hub.stop()
 
 
+async def test_twin_finds_archive_by_firmware_name(
+    tmp_path, monkeypatch, test_engine, printer_factory, archive_factory
+):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from backend.app.core import database
+
+    monkeypatch.setattr(database, "async_session", async_sessionmaker(test_engine, expire_on_commit=False))
+    printer = await printer_factory(model="A1")
+    file = make_3mf(tmp_path / "Raspador da mesa.gcode.3mf", plate=4)
+    archive = await archive_factory(
+        printer.id, filename=file.name, file_path=str(file), print_name="Projeto da mesa", plate_id=4
+    )
+    client = FakeClient()
+    client.state.gcode_file = ""
+    client.state.subtask_name = "Raspador_da_mesa"
+    client.state.subtask_id = "0"
+    client.state.state = "FINISH"
+    hub = hubmod.TwinHub(printer.id, cache_dir=tmp_path / "cache", manager=FakeManager(client), record=False)
+    hub.jobs.in_process = True
+    try:
+        hub.start()
+        hub.snapshot()
+        await hub.jobs._task
+        assert hub.jobs.current.status == "ready", hub.jobs.current.error
+        assert hub.jobs.current.source == f"archive:{archive.id}"
+        assert "-p4-" in hub.jobs.current.cache_name
+    finally:
+        await hub.stop()
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node é o runtime do motor do twin")
 async def test_backend_records_idle_motion_and_print_without_sse(tmp_path, monkeypatch):
     socket_path = tmp_path / "pose.sock"

@@ -206,6 +206,7 @@ class JobManager:
             job.blob_gz, job.id, job.source = gz, jid, src
             job.cache_name = cache.name
             job.info = {**info, "gz": len(gz), "total_secs": round(time.time() - t0, 1)}
+            job.error = ""
             job.status = "ready"
             log.info(
                 "twin: job '%s' pronto de %s em %.1fs (%d KB gz)", job.name, src, time.time() - t0, len(gz) // 1024
