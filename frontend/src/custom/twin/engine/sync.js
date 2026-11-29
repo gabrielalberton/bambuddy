@@ -17,6 +17,8 @@ const LAYER_ANCHOR_FRESH = 45;
 const STAGE_LEVELING = 1;
 const STAGE_CLEANING = 14;
 const Z_REFERENCED = 4;
+const STAGE_END = 255;
+const SUBSTAGE_UNLOADING = 4;
 
 export class Tracker {
   constructor(prog, opts = {}) {
@@ -31,6 +33,7 @@ export class Tracker {
     }
     this.layerEv = prog.layers.filter((l) => l.n > 0);
     this.layerIndex = new Map(this.layerEv.map((l, i) => [l.n, i]));
+    this.endUnload = prog.swaps.filter((event) => event.c === 'M621' && event.n === 255).at(-1);
     this.reset();
   }
 
@@ -47,6 +50,7 @@ export class Tracker {
     this.recoveringHeat = false;
     this.leveling = null;
     this.probing = false;
+    this.unloading = false;
     this.diag = { anchors: 0, snaps: 0 };
   }
 
@@ -69,6 +73,7 @@ export class Tracker {
       this.recoveringHeat = false;
       this.leveling = null;
       this.probing = false;
+      this.unloading = false;
       if (!this.locked) {                          // página aberta com a impressão já concluída: mostra a peça pronta, cabeçote estacionado
         this.T = this.p.total; this.corr = 0; this.locked = true; this.scale = 0; this.tLast = now; this.finished = true;
         return;
@@ -85,22 +90,21 @@ export class Tracker {
       this.trackHome(s, now, age);
       return;
     }
-    if (!RUNNING.has(gs)) { this.mode = 'idle'; return; }
+    if (!RUNNING.has(gs)) { this.mode = 'idle'; this.unloading = false; return; }
     this.mode = 'running';
     this.recoveringHeat = Number.isFinite(this.p.meta?.initial_xyz?.z)
       && Number(s.stg_cur) === 13 && Number(s.mc_print_sub_stage) === 2
       && !Number(s.layer_num) && (wasPaused || this.recoveringHeat);
     const anchors = this.extractAnchors(s, now, age);
-    if (!this.locked) {
+    if (this.locked) {
+      for (const a of anchors) this.applyAnchor(a, now, age);
+      this.trackStage(s, now, age);
+    } else {
       this.joinFromState(s, now, age, anchors, extra);
-      this.trackHome(s, now, age);
-      this.trackLeveling(s, now, age);
-      return;
     }
-    for (const a of anchors) this.applyAnchor(a, now, age);
-    this.trackStage(s, now, age);
     this.trackHome(s, now, age);
     this.trackLeveling(s, now, age);
+    this.trackEndUnload(s, now, age);
   }
 
   extractAnchors(s, now, age) {
@@ -383,6 +387,17 @@ export class Tracker {
     }
   }
 
+  trackEndUnload(s, now, age) {
+    const wasUnloading = this.unloading;
+    const ending = this.endUnload && s.gcode_state === 'RUNNING' && Number(s.stg_cur) === STAGE_END;
+    const target = s.nozzle_target_temper;
+    this.unloading = Boolean(ending && Number(s.mc_print_sub_stage) === SUBSTAGE_UNLOADING && Number(target) > 0);
+    // O G-code da A1 desliga o bico logo após M621 S255, antes de subir o cabeçote.
+    if (ending && wasUnloading && target != null && Number(target) === 0) {
+      this.applyAnchor({ T: this.endUnload.t, w: 1, kind: 'stage', rate: 1 }, now, age);
+    }
+  }
+
   released(h, now) {
     const s = this.s;
     const st = this.holdSt.get(h) || { enter: now, seen: false };
@@ -459,6 +474,11 @@ export class Tracker {
       }
       if (this.leveling && !this.probing && this.leveling.reference <= this.T) {
         this.T = this.leveling.reference;
+        this.waiting = true;
+      }
+      if (this.unloading && this.T >= this.endUnload.t) {
+        this.T = this.endUnload.t;
+        this.corr = 0;
         this.waiting = true;
       }
     }

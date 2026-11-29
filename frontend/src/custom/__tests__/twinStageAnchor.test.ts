@@ -105,4 +105,22 @@ describe('Twin: reancoragem por estágio da A1', () => {
     expect(tr.waiting).toBe(false);
     expect(tr.diag.leveling ?? 0).toBe(0);
   });
+
+  it('mantém o cabeçote na posição de retirada do filamento até o desligamento do bico', () => {
+    const p = {
+      ...program([[255, 10]]),
+      swaps: [{ c: 'M621', n: 255, t: 16 }],
+    };
+    const tr = new Tracker(p as never, { lat: 0 });
+    const unloading = { gcode_state: 'RUNNING', stg_cur: 255, mc_print_sub_stage: 4, nozzle_target_temper: 220 };
+    tr.feed(unloading, 0);
+    for (let now = 0.1; now < 15; now += 0.1) tr.update(now);
+    expect(tr.T).toBe(16);
+    expect(tr.waiting).toBe(true);
+
+    tr.feed({ ...unloading, mc_print_sub_stage: 0, nozzle_target_temper: 0 }, 15, 0.7);
+    expect(tr.T + tr.corr).toBeCloseTo(16.7);
+    expect(tr.update(15.1)).toBeGreaterThan(16);
+    expect(tr.waiting).toBe(false);
+  });
 });
