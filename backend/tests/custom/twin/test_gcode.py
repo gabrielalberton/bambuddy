@@ -62,6 +62,15 @@ def test_events_have_anchors():
     assert m[0].a == 0 and m[-1].a == 100
 
 
+def test_smooth_arc_time_does_not_depend_on_rendering_resolution(monkeypatch):
+    lines = ["G90", "M204 S6000", "G1 X100 Y100 F12000", "M400", "G3 I20 J0 P1 F12000"]
+    coarse = gcode.interpret(lines)
+    monkeypatch.setattr(gcode, "MAX_ARC_SEG", 0.3)
+    fine = gcode.interpret(lines)
+    assert len(fine.t) > 3 * len(coarse.t)
+    assert abs(fine.total_time - coarse.total_time) < 0.005
+
+
 @pytest.mark.slow
 def test_earth_stress():
     import resource

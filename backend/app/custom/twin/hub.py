@@ -54,6 +54,7 @@ def seed_from_state(st: Any) -> dict:
         "spd_lvl": getattr(st, "speed_level", None),
         "stg_cur": getattr(st, "stg_cur", None),
         "stg": list(getattr(st, "stg", None) or []),
+        "timelapse": getattr(st, "timelapse", None),
         "mc_print_sub_stage": getattr(st, "mc_print_sub_stage", None),
         "ams_status": getattr(st, "ams_status", None),
         "cooling_fan_speed": getattr(st, "cooling_fan_speed", None),
@@ -271,7 +272,9 @@ class TwinHub:
     def snapshot(self) -> dict:
         s = self.state.public()
         if self.loop is not None:
-            self.jobs.observe(s)
+            printer = getattr(self._client, "state", None)
+            settings = getattr(printer, "print_options", None)
+            self.jobs.observe(s, clumping=getattr(settings, "nozzle_clumping_detector", None))
         now = time.time()
         return {
             "ts": round(now, 3),

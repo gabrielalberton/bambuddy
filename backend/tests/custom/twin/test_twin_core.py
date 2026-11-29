@@ -259,7 +259,37 @@ def test_firmware_flags_and_plate():
     )
     assert firmware_params([8, 1])[1] == "-f11"
     assert firmware_params(None) == (None, "")
+    assert firmware_params(None, False, True) == (
+        {"flags": {"timelapse_record_flag": 0, "g39_3rd_layer_detect_flag": 1}},
+        "-t0-c1",
+    )
     assert plate_of("/data/Metadata/plate_3.gcode") == 3 and plate_of("x.3mf", 2) == 2
+
+
+async def test_job_rebuilds_when_timelapse_option_arrives(tmp_path):
+    wrapped = "\nM1002 judge_flag timelapse_record_flag\nM622 J1\nG1 X-48.2 F6000\nM623\n"
+    path = make_3mf(tmp_path / "job.gcode.3mf", GCODE + wrapped)
+
+    async def resolve(_pub, _name):
+        return path, "archive:7", 1
+
+    manager = JobManager(tmp_path / "cache", resolve, in_process=True)
+    report = {"gcode_state": "RUNNING", "subtask_name": "job"}
+    manager.observe(report)
+    first = manager.current
+    manager.observe({**report, "timelapse": False})
+    await manager._task
+    manager.observe({**report, "timelapse": False})
+    await manager._task
+    second = manager.current
+    assert second.status == "ready" and second.id != first.id
+    assert second.firmware_tag == "-t0"
+    raw = gzip.decompress(second.blob_gz)
+    header_end = 12 + struct.unpack_from("<I", raw, 8)[0]
+    n = json.loads(raw[12:header_end])["n"]
+    assert struct.unpack_from("<h", raw, header_end + (n - 1) * 6)[0] == 1000  # X 10 mm, sem ida à foto
+    manager.observe({**report, "gcode_state": "FINISH"})
+    assert manager.current is second
 
 
 def test_program_from_3mf_path_and_bytes(tmp_path):

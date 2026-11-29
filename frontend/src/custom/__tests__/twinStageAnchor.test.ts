@@ -30,4 +30,22 @@ describe('Twin: reancoragem por estágio da A1', () => {
     feed(tr, 13, 1); feed(tr, 13, 2); feed(tr, 77, 3);
     expect(tr.diag.stage ?? 0).toBe(0);
   });
+
+  it('prioriza a camada sobre o progresso estimado e congela durante a pausa', () => {
+    const p = {
+      ...program([]),
+      layers: [{ n: 1, t: 100 }, { n: 2, t: 130 }, { n: 3, t: 160 }],
+      m73: [{ p: 1, r: 10, t: 100 }, { p: 2, r: 9, t: 118 }],
+    };
+    const tr = new Tracker(p as never, { lat: 0 });
+    const state = { gcode_state: 'RUNNING', stg_cur: 0, layer_num: 1, mc_percent: 1, mc_remaining_time: 10 };
+    tr.feed(state, 0);
+    tr.feed({ ...state, layer_num: 2, mc_percent: 2, mc_remaining_time: 9 }, 30);
+    expect(tr.T + tr.corr).toBeCloseTo(130);
+    expect(tr.diag.layers).toBe(1);
+    tr.feed({ ...state, gcode_state: 'PAUSE', layer_num: 2 }, 31);
+    const paused = tr.T;
+    expect(tr.update(33)).toBe(paused);
+    expect(tr.corr).toBe(0);
+  });
 });

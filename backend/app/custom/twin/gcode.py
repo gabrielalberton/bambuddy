@@ -25,7 +25,13 @@ from dataclasses import dataclass, field
 # ---- registros ----
 K_TRAVEL, K_EXTRUDE, K_WAIT, K_RETRACT = 0, 1, 2, 3
 
-HOME_X, HOME_Y = -2.0, 0.0  # posições tomadas como "casa" (visual; só importam até o próximo G0/G1 absoluto)
+# No vídeo de 2026-11-28, o G28 X encosta no fim de curso em X≈-48.
+# O G28 completo segue para o centro em X antes de procurar a placa em Z.
+HOME_X, HOME_Y = -48.2, 0.0
+HOME_Z_X = 128.0
+Z_TOP = 251.0
+Z_HOME_FEED = 10.0  # mm/s durante a descida comprida vista no homing
+Z_CLEAR_FOR_X = 29.0  # altura observada ao levantar o bico antes do G28 X
 MAX_ARC_SEG = 1.2  # mm, tamanho máximo de corda de arco
 ARC_TOL = 0.03  # mm, flecha máxima
 
@@ -53,6 +59,31 @@ DEFAULTS = dict(
     time_scale=1.0,  # fator global (calibração)
     jerk_scale=1.0,
 )
+
+# Aquecimento/resfriamento do bico medidos no MQTT da A1 real (2026-11-28): sobe a ~4,7 °C/s até ~170 °C e só ~2,8 °C/s acima
+# (140->220 °C levou 27 s, não 18); resfria a ~1,4 °C/s acima de 180 °C (ventoinha) e ~0,9 °C/s abaixo (220->170 em 36 s, 168->140 em 32 s).
+NOZZLE_UP = ((170.0, 4.7), (1e9, 2.8))
+NOZZLE_DOWN = ((180.0, 1.4), (1e9, 0.9))  # a faixa vale para a temperatura ATUAL: acima de 180 -> 1,4; senão 0,9
+
+
+def noz_rate(temp: float, rising: bool) -> float:
+    if rising:
+        return NOZZLE_UP[0][1] if temp < NOZZLE_UP[0][0] else NOZZLE_UP[1][1]
+    return NOZZLE_DOWN[0][1] if temp > NOZZLE_DOWN[0][0] else NOZZLE_DOWN[1][1]
+
+
+def noz_time(cur: float, tgt: float) -> float:
+    """Segundos para o bico ir de `cur` a `tgt`, integrando as faixas de taxa."""
+    t, c = 0.0, cur
+    rising = tgt > cur
+    while (c < tgt - 0.5) if rising else (c > tgt + 0.5):
+        step = 0.5
+        c += noz_rate(c, rising) * step * (1 if rising else -1)
+        t += step
+        if t > 3600:
+            break
+    return t
+
 
 WORD = re.compile(r"([A-Za-z])\s*(-?[0-9]*\.?[0-9]+(?:e-?[0-9]+)?)")
 
@@ -137,6 +168,9 @@ CONFIG_KEYS = {
 DEFAULT_FLAGS = {
     "filament_need_cali_flag": 1,
     "timelapse_record_flag": 1,
+    # Medido com a câmera (2026-11-28 e micro de 2026-11-26): depois do G28 Z do início o cabeçote sobe a Z=5 (G39.4 + G1 Z5 do bloco
+    # build_plate_detect_flag) e fica em Z≈5 no cortador; com a flag em 0 o twin o mostrava em Z=0.
+    "build_plate_detect_flag": 1,
 }  # timelapse: desconhecido (depende do comando de início); 1 = coerente com o fatiador
 
 
@@ -173,7 +207,7 @@ class Interpreter:
         self.bed_t = 25.0
         self.bed_target = 0.0
         # execução corrente
-        self.blocks: list[tuple] = []  # (dx,dy,dz,de, L, vnom, acc, kind, attr, line, ex,ey,ez)
+        self.blocks: list[tuple] = []  # (dx,dy,dz,de, L, vnom, acc, kind, attr, line, ex,ey,ez, curved)
         self.pend: list[tuple[int, Event]] = []
         self.in_config = False
         # blocos condicionais do firmware Bambu (M1002 judge_flag X; M622 J<n> ... M623): só executa o bloco cuja
@@ -216,7 +250,7 @@ class Interpreter:
         self.pend.append((len(self.blocks), ev))
 
     # ---------- emissão de blocos ----------
-    def _add_block(self, nx: float, ny: float, nz: float, de: float, feed: float, kind_hint: int | None = None) -> None:
+    def _add_block(self, nx: float, ny: float, nz: float, de: float, feed: float, radius: float = 0.0) -> None:
         dx, dy, dz = nx - self.x, ny - self.y, nz - self.z
         dxyz = math.sqrt(dx * dx + dy * dy + dz * dz)
         if dxyz < 1e-9 and abs(de) < 1e-9:
@@ -241,10 +275,17 @@ class Interpreter:
                     acc = min(acc, lim / u)
             if abs(de) > 1e-9:
                 vnom = min(vnom, self.max_feed[3] * L / abs(de))
-        if kind_hint is not None:
-            kind = kind_hint
+            if radius:
+                horizontal = math.hypot(ux, uy)
+                if horizontal > 0:
+                    acc = max(acc, 100.0)
+                    # A curva consome aceleração radial. Limita a velocidade
+                    # deixando capacidade para acelerar e frear ao longo do arco.
+                    vnom = min(vnom, math.sqrt(0.8 * acc * radius) / horizontal)
+                    radial_acc = (vnom * horizontal) ** 2 / radius
+                    acc = math.sqrt(acc * acc - radial_acc * radial_acc)
         vnom = max(vnom, 1.0)
-        self.blocks.append((dx, dy, dz, de, L, vnom, max(acc, 100.0), kind, self._attr(), self.lineno, nx, ny, nz))
+        self.blocks.append((dx, dy, dz, de, L, vnom, max(acc, 100.0), kind, self._attr(), self.lineno, nx, ny, nz, bool(radius)))
         self.x, self.y, self.z = nx, ny, nz
 
     def _arc(self, cw: bool, words: dict[str, float], feed: float) -> None:
@@ -278,7 +319,7 @@ class Interpreter:
             nx = cx + r * math.cos(ang) if k < n else ex
             ny = cy + r * math.sin(ang) if k < n else ey
             nz = sz + (ez - sz) * f
-            self._add_block(nx, ny, nz, de_total / n, feed)
+            self._add_block(nx, ny, nz, de_total / n, feed, radius=r)
 
     def _e_delta(self, words: dict[str, float]) -> float:
         if "E" not in words:
@@ -317,6 +358,11 @@ class Interpreter:
                     jmax[i] = 0.0
                     continue
                 vm = min(vn[i - 1], vn[i])
+                # O arco é contínuo dentro da mesma linha G2/G3. As cordas
+                # servem à geometria e não criam esquinas para o planejador.
+                if b0[13] and b1[13] and b0[9] == b1[9]:
+                    jmax[i] = vm
+                    continue
                 f = 1.0
                 s0, s1 = vn[i - 1] / b0[4], vn[i] / b1[4]
                 for a in range(3):
@@ -390,7 +436,7 @@ class Interpreter:
     ) -> None:
         """Emite 1 registro, ou até 5 quando há rampas longas (para a posição no tempo seguir o trapézio)."""
         P = self.prog
-        dx, dy, dz, de, _, _, _, kind, attr, line, ex, ey, ez = b
+        dx, dy, dz, de, _, _, _, kind, attr, line, ex, ey, ez, _ = b
         sx, sy, sz = ex - dx, ey - dy, ez - dz
         nodes: list[tuple[float, float]] = []  # (tempo relativo, fração da distância)
         if kind != K_RETRACT and dur > 0.12 and L > 1.5 and (ta > 0.06 or td > 0.06):
@@ -461,6 +507,14 @@ class Interpreter:
             ("bed_t", self.bed_target, p["bed_heat"], p["bed_cool"]),
         ):
             cur = getattr(self, name)
+            if name == "noz_t":
+                left, rising = dt, tgt > cur
+                while left > 1e-9 and ((cur < tgt) if rising else (cur > tgt)):
+                    h = min(left, 0.5)
+                    cur += noz_rate(cur, rising) * h * (1 if rising else -1)
+                    left -= h
+                setattr(self, name, min(tgt, cur) if rising else max(tgt, cur))
+                continue
             step = (up if tgt > cur else dn) * dt
             setattr(self, name, min(tgt, cur + step) if tgt > cur else max(tgt, cur - step))
 
@@ -616,6 +670,8 @@ class Interpreter:
             if "F" in w:
                 self.feed = w["F"] / 60.0
             nz = self.z + w.get("Z", 0.0) if not self.abs_xyz else w.get("Z", self.z)
+            if w.get("S") == 2 and not self.abs_xyz and w.get("Z") == 40 and self.cur_layer == 0:
+                nz = Z_TOP  # subida do G-code de início observada com a câmera
             self._add_block(self.x, self.y, nz, 0.0, min(self.feed, 20.0))
             self._barrier()
         elif cmd in ("G39.4", "G29.4"):
@@ -635,6 +691,9 @@ class Interpreter:
         if "Z" in axes and len(axes) == 3:
             self._add_block(self.x, self.y, max(self.z, 0) + 5, 0.0, 20)
         if "X" in axes:
+            if self.z < Z_CLEAR_FOR_X:  # a A1 afasta o bico da mesa antes de procurar a parada do X
+                self._add_block(self.x, self.y, Z_CLEAR_FOR_X, 0.0, 20)
+                self._barrier()
             self._add_block(HOME_X, self.y, self.z, 0.0, 90)
             self._barrier()
             self._wait(0.8)
@@ -643,7 +702,10 @@ class Interpreter:
             self._barrier()
             self._wait(0.8)
         if "Z" in axes:
-            self._add_block(self.x, self.y, 0.0, 0.0, 12)
+            if axes == {"X", "Y", "Z"}:
+                self._add_block(HOME_Z_X, self.y, self.z, 0.0, 90)
+                self._barrier()
+            self._add_block(self.x, self.y, 0.0, 0.0, Z_HOME_FEED)
             self._barrier()
             self._wait(1.0)
 
@@ -742,6 +804,11 @@ class Interpreter:
         elif cmd in ("M109", "M190"):
             self._barrier()
             tgt = w.get("S", w.get("R", 0.0))
+            if cmd == "M109" and w.get("H", tgt) > tgt:
+                upper = w["H"]
+                if tgt <= self.noz_t <= upper:
+                    return
+                tgt = upper if self.noz_t > upper else tgt
             self._event("temp", a=tgt, b=0.0 if cmd == "M109" else 1.0, c=self.noz_t if cmd == "M109" else self.bed_t)
             if cmd == "M109":
                 self.noz_target = tgt
@@ -750,7 +817,10 @@ class Interpreter:
                 self.bed_target = tgt
                 cur, up, dn = self.bed_t, self.p["bed_heat"], self.p["bed_cool"]
             d = tgt - cur
-            secs = (d / up) if d > 2 else (-d / dn if d < -2 else 0.0)
+            if cmd == "M109":
+                secs = noz_time(cur, tgt) if abs(d) > 2 else 0.0
+            else:
+                secs = (d / up) if d > 2 else (-d / dn if d < -2 else 0.0)
             kind = "heat_n" if cmd == "M109" else "heat_b"
             self._wait(secs, hold=kind if secs > 1.5 else "", a=tgt, c=1.0 if d > 0 else -1.0)
             if cmd == "M109":

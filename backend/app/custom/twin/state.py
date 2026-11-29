@@ -36,6 +36,7 @@ PUBLIC_KEYS = (
     "home_flag",
     "ams_status",
     "stg",
+    "timelapse",
 )
 # Gravação para ajuste posterior: tudo, menos o que identifica rede/conta/câmera ou é segredo.
 RECORD_DROP = {
@@ -105,6 +106,19 @@ class PrinterState:
     def update(self, p: dict, source: str) -> None:
         p = dict(p)
         ams = p.pop("ams", None)
+        timelapse = p.pop("timelapse", None)
+        command = p.get("command")
+        if command in (None, "push_status"):
+            xcam = p.get("xcam")
+            if not isinstance(timelapse, bool) and isinstance(xcam, dict):
+                recording = xcam.get("timelapse")
+                if recording in ("enable", "disable"):
+                    timelapse = recording == "enable"
+            if isinstance(timelapse, bool):
+                self.raw["timelapse"] = timelapse
+        elif command == "project_file" and p.get("result") == "success" and isinstance(timelapse, bool):
+            # O ACK confirma a opção escolhida no envio, antes de começar a gravar.
+            self.raw["timelapse"] = timelapse
         now = time.time()
         for k, v in p.items():
             if k in ("mc_percent", "mc_remaining_time") and k in self.raw and self.raw[k] != v:

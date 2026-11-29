@@ -3,8 +3,8 @@
 // Âncoras (da mais forte para a mais fraca):
 //   1. mc_print_line_number  -> linha do G-code em execução (A1 fw 01.09.00.00: vem SEMPRE "0" => nunca usada; só se algum dia vier >0 e
 //      concordar com o M73, validada em tempo real e descartada se divergir). Na prática: dead reckoning entre M73/camada (~1 min).
-//   2. (mc_percent, mc_remaining_time) -> linha `M73 P R` que acabou de passar
-//   3. layer_num             -> linha `M991` da camada
+//   2. layer_num             -> linha `M991` da camada
+//   3. (mc_percent, mc_remaining_time) -> candidato `M73 P R`; o firmware também atualiza a estimativa entre comandos
 // Modelo: T avança a (spd_mag/100)*calib seg de programa por seg real; calib é aprendido entre âncoras. Cada âncora gera
 // uma correção absorvida suavemente (tau). Pausa congela; esperas (aquecimento, AMS) só terminam por evidência
 // (temperatura, estágio) ou próxima âncora; antes da próxima âncora M73 ainda não vista o avanço desacelera.
@@ -13,6 +13,7 @@ const LAT = 1.0;           // s: atraso típico entre a A1 executar e nós receb
                            // (atraso médio ~1,0 s, até 2+ s); backend+SSE somam < 1 ms. (Medido na impressão real de 2026-11-12.)
 const RUNNING = new Set(['RUNNING', 'PREPARE']);
 const STAGE_ANCHORED = new Set([2, 13, 24, 4, 8, 3, 14, 1, 0]);
+const LAYER_ANCHOR_FRESH = 45;
 
 export class Tracker {
   constructor(prog, opts = {}) {
@@ -25,7 +26,8 @@ export class Tracker {
       if (e.p !== pp || e.r !== pr) this.m73.push(e);
       pp = e.p; pr = e.r;
     }
-    this.layerEv = prog.layers;
+    this.layerEv = prog.layers.filter((l) => l.n > 0);
+    this.layerIndex = new Map(this.layerEv.map((l, i) => [l.n, i]));
     this.reset();
   }
 
@@ -35,6 +37,7 @@ export class Tracker {
     this.m73i = -1; this.lastP = null; this.lastR = null; this.lastLayer = 0; this.lastLine = 0;
     this.lineT = null; this.lineTAt = 0; this.lineOk = 0; this.lineBad = 0; this.lineHist = []; this.lineTrusted = false; this.hasLine = false;
     this.lastA = null; this.unloadAt = null; this.prevAms = null; this.holdSt = new Map(); this.prevStg = null; this.waiting = false; this.s = {}; this.nAnch = 0; this.finished = false;
+    this.lastLayerA = null;
     this.diag = { anchors: 0, snaps: 0 };
   }
 
@@ -46,7 +49,10 @@ export class Tracker {
     const gs = s.gcode_state;
     const mag = s.spd_mag ? s.spd_mag / 100 : (({ 1: .5, 2: 1, 3: 1.24, 4: 1.66 })[s.spd_lvl] || 1);
     if (this.tLast !== null) this.update(now);
-    if (mag !== this.speed) this.speed = mag;
+    if (mag !== this.speed) {
+      this.speed = mag;
+      this.lastA = this.lastLayerA = null;
+    }
     if (gs === 'FINISH') {
       this.mode = 'finished';
       if (!this.locked) {                          // página aberta com a impressão já concluída: mostra a peça pronta, cabeçote estacionado
@@ -57,7 +63,13 @@ export class Tracker {
       return;
     }
     this.finished = false;
-    if (gs === 'PAUSE' || gs === 'FAILED') { this.mode = 'paused'; if (!this.locked) this.joinFromState(s, now, age, [], extra); return; }
+    if (gs === 'PAUSE' || gs === 'FAILED') {
+      this.mode = 'paused';
+      this.lastA = this.lastLayerA = null;
+      this.scale = this.corr = 0;
+      if (!this.locked) this.joinFromState(s, now, age, [], extra);
+      return;
+    }
     if (!RUNNING.has(gs)) { this.mode = 'idle'; return; }
     this.mode = 'running';
     const anchors = this.extractAnchors(s, now, age);
@@ -91,6 +103,13 @@ export class Tracker {
         }
       }
     }
+    const n = Number(s.layer_num);
+    const layer = this.layerEv[this.layerIndex.get(n)];
+    const changedLayer = layer && n > this.lastLayer;
+    if (changedLayer) {
+      this.lastLayer = n;
+      if (!usedLine) out.push({ T: layer.t, w: 1, kind: 'layer' });
+    }
     const P = s.mc_percent, R = s.mc_remaining_time;
     if (P != null && R != null && (P !== this.lastP || R !== this.lastR)) {
       this.lastP = P; this.lastR = R;
@@ -105,15 +124,22 @@ export class Tracker {
           if (hh) est = Math.min(est, hh.t1);
           this.noteLine(Math.abs(est - ev.t) < 60);
         }
-        if (!usedLine) out.push({ T: ev.t, w: this.o.wM73, kind: 'm73' });
+        const layerFresh = this.lastLayerA && now - this.lastLayerA.now <= LAYER_ANCHOR_FRESH;
+        if (!usedLine && !changedLayer && !layerFresh && this.inLayer(ev.t, n)) {
+          out.push({ T: ev.t, w: this.o.wM73, kind: 'm73' });
+        }
       }
     }
-    if (s.layer_num && s.layer_num !== this.lastLayer) {
-      this.lastLayer = s.layer_num;
-      const ev = this.layerEv.find((l) => l.n === s.layer_num);
-      if (ev && !out.length) out.push({ T: ev.t, w: 0.5, kind: 'layer' });
-    }
     return out;
+  }
+
+  inLayer(T, n) {
+    const i = this.layerIndex.get(n);
+    if (i === undefined) return true;
+    const layer = this.layerEv[i], next = this.layerEv[i + 1];
+    // Mudanças chegam por MQTT com alguns segundos de atraso.
+    const margin = 2 * this.speed * this.calib;
+    return T >= layer.t - margin && (!next || T <= next.t + margin);
   }
 
   // Confiança no número de linha por janela deslizante (últimas 6 verificações contra o M73/estimador).
@@ -139,15 +165,17 @@ export class Tracker {
   joinFromState(s, now, age, anchors = [], extra = {}) {
     const p = this.p;
     let T = null, Tm = null;
+    const layerIdx = this.layerIndex.get(Number(s.layer_num));
+    const layer = this.layerEv[layerIdx];
     const la = anchors.find((a) => a.kind === 'line');
     if (s.mc_percent != null && s.mc_remaining_time != null && (s.mc_percent > 0 || s.mc_remaining_time > 0 || (s.layer_num || 0) > 0)) {
       // procura todos os (P,R) iguais; desempata pela camada
       const m = this.m73;
       let cands = [];
       for (let j = 0; j < m.length; j++) if (Math.floor(m[j].p) === s.mc_percent && m[j].r === s.mc_remaining_time) cands.push(j);
-      if (cands.length > 1 && s.layer_num) {
-        const ls = this.layerEv.find((l) => l.n === s.layer_num);
-        if (ls) cands.sort((a, b) => Math.abs(m[a].t - ls.t) - Math.abs(m[b].t - ls.t));
+      if (layer) {
+        cands = cands.filter((j) => this.inLayer(m[j].t, layer.n));
+        cands.sort((a, b) => Math.abs(m[a].t - layer.t) - Math.abs(m[b].t - layer.t));
       }
       if (cands.length) {
         const j = cands[0];
@@ -168,25 +196,22 @@ export class Tracker {
       const Tl = la.T + (this.o.lat + age) * this.speed * this.calib;
       let ok = true;
       if (Tm !== null) ok = Math.abs(Tl - Tm) < 90;                       // linha x M73 devem concordar
-      else if (s.layer_num) {                                               // sem M73: a linha deve cair na camada reportada
-        const i = this.layerEv.findIndex((l) => l.n === s.layer_num);
-        if (i >= 0) ok = Tl >= this.layerEv[i].t - 30 && (i + 1 >= this.layerEv.length || Tl <= this.layerEv[i + 1].t + 30);
+      else if (layer) {                                                     // sem M73: a linha deve cair na camada reportada
+        const next = this.layerEv[layerIdx + 1];
+        ok = Tl >= layer.t - 30 && (!next || Tl <= next.t + 30);
       }
       if (ok) T = Tl; else { this.lineBad = 99; this.lineTrusted = false; this.diag.lineDistrust = true; }
     }
-    if (T === null) T = Tm;
+    if (T === null && Tm !== null && (!layer || this.inLayer(Tm, layer.n))) T = Tm;
     if (T === null && s.stg_cur != null && !s.layer_num) {                 // entrou no meio da rotina de início: usa o estágio
       const c = this.p.claims.find((x) => x.n === Number(s.stg_cur));
       if (c) T = c.t + 1;
     }
-    if (T === null && s.layer_num) {
-      const ev = this.layerEv.find((l) => l.n === s.layer_num);
-      if (ev) T = ev.t + 2;
-    }
+    if (T === null && layer) T = layer.t + 2;
     if (T === null) T = 0;
     this.T = T; this.corr = 0; this.locked = true; this.scale = (this.mode === 'running') ? 1 : 0;
     this.tLast = now; this.lastA = null; this.nAnch++;
-    if (s.layer_num) this.lastLayer = s.layer_num;
+    if (layer) this.lastLayer = layer.n;
     if (la) this.lastLine = Number(s.mc_print_line_number);
     this.diag.joinT = T;
   }
@@ -201,8 +226,17 @@ export class Tracker {
     const v = this.speed * this.calib;
     const Tobs = a.T + (this.o.lat + age) * v;
     const cur = this.T + this.corr;
-    // aprendizado do fator de velocidade entre âncoras fortes
-    if (a.kind !== 'layer' && a.kind !== 'stage') {
+    if (a.kind === 'layer') {
+      const at = now - age;
+      const prev = this.lastLayerA;
+      if (prev && at - prev.now >= 5 && !this.holdBetween(prev.T, a.T)) {
+        const rate = (a.T - prev.T) / ((at - prev.now) * this.speed);
+        if (rate > 0.4 && rate < 2) this.calib += 0.6 * (rate - this.calib);
+      }
+      this.lastLayerA = { T: a.T, now: at };
+      this.lastA = null;
+      this.diag.layers = (this.diag.layers || 0) + 1;
+    } else if (a.kind !== 'stage') {
       if (this.lastA && now - this.lastA.now >= 10) {
         if (!this.holdBetween(this.lastA.T, a.T) && this.mode === 'running' && !this.lastA.paused) {
           const meas = (Tobs - this.lastA.T) / (now - this.lastA.now);
@@ -301,13 +335,13 @@ export class Tracker {
     if (this.tLast === null) { this.tLast = now; return this.T; }
     const dt = Math.min(Math.max(now - this.tLast, 0), 0.25);
     this.tLast = now;
-    if (!this.locked) return this.T;
+    if (!this.locked || this.mode === 'paused') return this.T;
     const target = this.mode === 'running' ? 1 : 0;
     this.scale += (target - this.scale) * (1 - Math.exp(-dt / 0.25));
     if (Math.abs(this.scale - target) < 0.002) this.scale = target;
     let v = this.vel();
     // desacelera ao chegar na próxima âncora M73 ainda não vista (sem linha confiável)
-    if (!this.lineTrusted && this.mode === 'running') {
+    if (!this.lineTrusted && !this.lastLayer && this.mode === 'running') {
       const nx = this.m73[this.m73i + 1];
       if (nx && this.T > nx.t - 1.0) v *= Math.max(0.04, Math.min(1, (nx.t + 1.2 - this.T) / 2.2));
     }

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from . import gcode, pack
 
 log = logging.getLogger("custom.twin.jobs")
-PARSER_VERSION = "2"
+PARSER_VERSION = "3"
 CACHE_MAX_FILES = 8
 CACHE_MAX_BYTES = 200 * 1024 * 1024
 ACTIVE_STATES = ("PREPARE", "RUNNING", "PAUSE", "FINISH", "FAILED")
@@ -46,6 +46,8 @@ class Job:
     info: dict = field(default_factory=dict)
     tries: int = 0
     last_try: float = 0.0
+    firmware_tag: str = ""
+    params: dict | None = None
 
 
 def norm_name(s: str) -> str:
@@ -114,12 +116,22 @@ def file_digest(path: pathlib.Path) -> str:
     return h.hexdigest()[:20]
 
 
-def firmware_params(stg) -> tuple[dict | None, str]:
-    """Flags do firmware inferidas dos estágios de preparo anunciados (`stg`: 8 = calibração de extrusão, 1 = nivelamento)."""
+def firmware_params(stg, timelapse: bool | None = None, clumping: bool | None = None) -> tuple[dict | None, str]:
+    """Resolve os ramos condicionais da A1 e distingue as variantes no cache."""
+    flags: dict[str, int] = {}
+    tag = ""
     if isinstance(stg, list) and stg:
         ec, bl = int(8 in stg), int(1 in stg)
-        return {"flags": {"extrude_cali_flag": ec, "g29_before_print_flag": bl}}, (f"-f{ec}{bl}" if (ec or bl) else "")
-    return None, ""
+        flags.update(extrude_cali_flag=ec, g29_before_print_flag=bl)
+        if ec or bl:
+            tag += f"-f{ec}{bl}"
+    if isinstance(timelapse, bool):
+        flags["timelapse_record_flag"] = int(timelapse)
+        tag += f"-t{int(timelapse)}"
+    if isinstance(clumping, bool):
+        flags["g39_3rd_layer_detect_flag"] = int(clumping)
+        tag += f"-c{int(clumping)}"
+    return ({"flags": flags} if flags else None), tag
 
 
 class JobManager:
@@ -133,7 +145,7 @@ class JobManager:
         self._idle_since = 0.0
         self._task: asyncio.Task | None = None
 
-    def observe(self, pub: dict) -> None:
+    def observe(self, pub: dict, *, clumping: bool | None = None) -> None:
         """Chamada a cada snapshot (barata, no event loop): decide se precisa carregar outro job."""
         state = pub.get("gcode_state")
         name = (pub.get("subtask_name") or "").strip() or norm_name(pub.get("gcode_file") or "")
@@ -150,10 +162,14 @@ class JobManager:
             return
         self._idle_since = 0.0
         key = f"{name}|{pub.get('gcode_file', '')}"
-        if cur is None or cur.key != key:
-            cur = Job(key=key, name=name)
+        params, tag = firmware_params(pub.get("stg"), pub.get("timelapse"), clumping)
+        if cur is not None and cur.key == key and state in ("FINISH", "FAILED"):
+            # O fim da gravação não muda os ramos do G-code já executado.
+            tag = cur.firmware_tag
+        if cur is None or cur.key != key or cur.firmware_tag != tag:
+            cur = Job(key=key, name=name, firmware_tag=tag, params=params)
             self.current = cur
-        elif not (cur.status == "failed" and cur.tries < 6 and now - cur.last_try >= 20):
+        elif cur.tries and not (cur.status == "failed" and cur.tries < 6 and now - cur.last_try >= 20):
             return
         if self._task and not self._task.done():
             return  # um parse por vez; o próximo snapshot tenta de novo
@@ -168,9 +184,8 @@ class JobManager:
                 raise LookupError("arquivo do job não encontrado no Bambuddy (arquivo/biblioteca)")
             path, src, plate_hint = found
             plate = plate_of(pub.get("gcode_file", ""), plate_hint or 1)
-            params, ftag = firmware_params(pub.get("stg"))
             digest = await asyncio.to_thread(file_digest, path)
-            h = f"{digest}-p{plate}-v{PARSER_VERSION}{ftag}"
+            h = f"{digest}-p{plate}-v{PARSER_VERSION}{job.firmware_tag}"
             cache = self.cache_dir / f"{h}.bin.gz"
             info: dict = {}
             if cache.exists():
@@ -179,7 +194,7 @@ class JobManager:
                 info = {"cached": True}
             else:
                 job_info = {"name": job.name, "source": src.split(":")[0], "plate": plate}
-                gz, jid, info = await self._run_parser(str(path), plate, job_info, params)
+                gz, jid, info = await self._run_parser(str(path), plate, job_info, job.params)
                 await asyncio.to_thread(self._store, cache, gz)
             if self.current is not job:
                 return  # outro job começou enquanto este era interpretado
