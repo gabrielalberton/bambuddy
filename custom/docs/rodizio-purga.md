@@ -155,6 +155,11 @@ Rollback sem mexer em código: desligar a chave **depois de limpar as linhas**.
   15:17), no **local 2**. Com a mesa parada, a câmera externa mostra a linha na margem da frente à esquerda
   (X35-85), com a gota do começo e um rabicho curto na saída; a peça terminou inteira. Durante a impressão a
   câmera sai com muito ruído e não serve para conferir a linha.
+- 2ª impressão com o início reescrito: raspador de cabeçote (PETG, 500 camadas, 15:31 a 17:46), no **local 3**
+  (1ª fileira dentro da área útil). Terminou inteiro, sem pausa depois da 1ª camada. Houve uma pausa no homing
+  (15:32) pela checagem de placa da câmera, com diferença de 14,1 % e a placa vazia: falso positivo, retomada à
+  mão. Causa não investigada. Não foi possível ver a linha do local 3 na câmera externa (fica sob a peça e a
+  imagem é ruidosa); a conferência fica para quando o Gabriel limpar a placa.
 - Observado nessa impressão: entre 14:19:52 e 14:21:04, no bloco de carga do filamento (`M620`...`M621`, troca
   de PLA branco por PETG cinza, mesa recuada) e antes dos toques, apareceu um fio branco fino na margem da frente
   (X~108-169 e X~2-25). Hipótese: baba do bico no deslocamento da troca de filamento. No início de fábrica os
