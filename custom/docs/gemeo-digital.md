@@ -69,6 +69,10 @@ Amostras da tela aberta continuam disponíveis em `src:twin`, por cliente. Use `
 impressão, o registro do servidor acompanha os eixos que a câmera publica. Nesta montagem o Y físico continua sem
 referência. O vídeo do Frigate serve de referência para os trechos em que a posição fica vermelha.
 
+Na calibração da câmera, `src:calibration` registra o identificador da rodada, a etapa e o último comando enviado com
+horário, eixos e duração estimada. As amostras de pose saem com estado `CALIBRATION` e a vista oculta a peça da
+impressão anterior. O movimento comandado serve de estimativa até que haja pose fresca da câmera.
+
 ### Memória
 
 O parser roda num processo `spawn` separado (um por vez, encerrado ao fim), então o pico não fica no processo do

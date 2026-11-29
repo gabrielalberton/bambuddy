@@ -47,6 +47,15 @@ async def ask(request: dict, timeout: float = 5.0) -> dict:
     return out
 
 
+async def read_motion() -> dict | None:
+    """A versão anterior do serviço não publica movimentos."""
+    try:
+        out = await ask({"cmd": "motion"}, timeout=0.3)
+    except HTTPException:
+        return None
+    return out if out.get("run") else None
+
+
 def check_can_start(manager, printer_id: int) -> None:
     if printer_id != VISION_PRINTER_ID:
         raise HTTPException(400, "Camera pose calibration is only available for the printer with the vision camera")

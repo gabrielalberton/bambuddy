@@ -343,7 +343,9 @@ async def test_twin_finds_archive_by_firmware_name(
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node é o runtime do motor do twin")
 async def test_backend_records_idle_motion_and_print_without_sse(tmp_path, monkeypatch):
     socket_path = tmp_path / "pose.sock"
+    calib_path = tmp_path / "calib.sock"
     position = {"x": 58.0, "z": 108.0}
+    calibration = {}
 
     async def camera(_reader, writer):
         writer.write((json.dumps({"at": time.time(), **position}) + "\n").encode())
@@ -353,6 +355,13 @@ async def test_backend_records_idle_motion_and_print_without_sse(tmp_path, monke
 
     async def resolve(_pub, _name):
         return archive, "archive:1", 1
+
+    async def calibrator(reader, writer):
+        assert json.loads(await reader.readline()) == {"cmd": "motion"}
+        writer.write((json.dumps(calibration) + "\n").encode())
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
 
     archive = make_3mf(tmp_path / "job.gcode.3mf")
     client = FakeClient()
@@ -375,7 +384,10 @@ async def test_backend_records_idle_motion_and_print_without_sse(tmp_path, monke
             await asyncio.sleep(0.05)
         pytest.fail(f"Nenhuma amostra esperada do backend: {hub.health()}")
 
-    async with await asyncio.start_unix_server(camera, path=socket_path):
+    async with (
+        await asyncio.start_unix_server(camera, path=socket_path),
+        await asyncio.start_unix_server(calibrator, path=calib_path),
+    ):
         try:
             hub.start()
             idle = await recorded(lambda r: abs(r["x"] - 58) < 0.1)
@@ -383,6 +395,28 @@ async def test_backend_records_idle_motion_and_print_without_sse(tmp_path, monke
             position.update(x=75, z=117)
             moved = await recorded(lambda r: abs(r["x"] - 75) < 0.1 and abs(r["z"] - 117) < 0.1)
             assert moved["d"]["state"] == "IDLE" and moved["d"]["job"] is None
+            position.clear()
+            calibration.update(
+                run="calibration-test",
+                step="collect",
+                move={
+                    "at": time.time(),
+                    "start": {"x": 75, "z": 117},
+                    "legs": [{"axis": "z", "to": 20, "seconds": 0.3}, {"axis": "x", "to": 128, "seconds": 0.2}],
+                    "gcode": "G90\nG1 Z20 F1800\nG1 X128 F30000\nM400",
+                },
+            )
+            measured = await recorded(
+                lambda r: r["state"] == "CALIBRATION" and abs(r["x"] - 128) < 0.1 and abs(r["z"] - 20) < 0.1
+            )
+            assert measured["d"]["job"] is None and measured["d"]["line"] is None
+            assert measured["d"]["camera_axes"] == 0 and measured["d"]["known"] is False
+            assert any(
+                r["src"] == "calibration" and r["d"] == calibration
+                for path in (tmp_path / "recordings").glob("*.jsonl")
+                for r in map(json.loads, path.read_text().splitlines())
+            )
+            # Um estado de calibração atrasado no socket não deve substituir uma impressão iniciada.
             client.deliver(client.topic_subscribe, {"print": {"gcode_state": "RUNNING", "layer_num": 1}})
             printing = await recorded(lambda r: r["line"] and r["known"])
             assert printing["d"]["state"] == "RUNNING"

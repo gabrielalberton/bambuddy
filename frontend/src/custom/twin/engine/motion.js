@@ -70,6 +70,7 @@ export class TwinMotion {
     this.lastMessageAt = -Infinity;
     this.connected = false;
     this.position = {};
+    this.calibrationOrigin = null;
     this.clearProgram();
   }
 
@@ -103,6 +104,13 @@ export class TwinMotion {
       this.tracker.reset();
       this.vision.reset();
     }
+    const move = msg.calibration?.move;
+    if (msg.calibration && !ACTIVE.has(state.gcode_state)) {
+      this.manual.reset();
+    }
+    if (move && move.at !== this.msg?.calibration?.move?.at) {
+      this.calibrationOrigin = { ...this.pose, ...move.start };
+    }
     this.msg = msg;
     this.lastMessageAt = now;
     this.connected = true;
@@ -123,9 +131,23 @@ export class TwinMotion {
     const { homed, trackingPrint } = this.status(now);
     const state = this.msg?.s || {};
     const stale = now - this.lastMessageAt > 15;
+    const calibration = this.connected && !stale && !ACTIVE.has(state.gcode_state) && this.msg?.calibration;
     const program = this.program, tracker = this.tracker, pos = this.position;
     let target = REST, time = tracker?.T ?? 0, programTime = null, kind = 0;
-    if (tracker && !stale) {
+    if (calibration) {
+      const move = calibration.move;
+      target = this.pose;
+      if (move?.legs.length && this.calibrationOrigin) {
+        target = { ...this.calibrationOrigin };
+        let elapsed = this.msg.ts - move.at + now - this.lastMessageAt;
+        for (const { axis, to, seconds } of move.legs) {
+          const progress = seconds > 0 ? Math.max(0, Math.min(1, elapsed / seconds)) : 1;
+          target[axis] += (to - target[axis]) * progress;
+          elapsed -= seconds;
+        }
+        target = constrainPose(target);
+      }
+    } else if (tracker && !stale) {
       time = tracker.update(now);
       if (tracker.locked) {
         programTime = Math.min(program.total, Math.max(0, time + this.lead * tracker.scale));
@@ -141,7 +163,7 @@ export class TwinMotion {
     const seen = this.vision.current(now);
     const useCamera = seen && (!trackingPrint || !tracker?.locked || tracker.waiting || !this.vision.locked(now));
     if (useCamera) target = constrainPose({ ...target, ...seen });
-    const gain = 1 - Math.exp(-dt / (useCamera || manualTarget || tracker?.locked ? 0.035 : 0.6));
+    const gain = 1 - Math.exp(-dt / (useCamera || manualTarget || calibration || tracker?.locked ? 0.035 : 0.6));
     for (const axis of ['x', 'y', 'z']) this.pose[axis] += (target[axis] - this.pose[axis]) * gain;
 
     const cameraKnown = seen && ['x', 'y', 'z'].every(axis => Number.isFinite(seen[axis]));
@@ -150,7 +172,7 @@ export class TwinMotion {
       | (Number.isFinite(seen.y) ? 2 : 0) | (Number.isFinite(seen.z) ? 4 : 0) : 0;
     const printing = programTime !== null && state.gcode_state === 'RUNNING'
       && time >= (program.layerStart[0]?.t ?? 0) - 1 && time < program.total - 2;
-    const showObj = (programTime !== null || Boolean(tracker && stale))
+    const showObj = !calibration && (programTime !== null || Boolean(tracker && stale))
       && !(this.msg?.plate_wait === false && !['RUNNING', 'PREPARE', 'PAUSE'].includes(state.gcode_state));
     return {
       time, kind, printing, showObj,
@@ -159,9 +181,9 @@ export class TwinMotion {
         ...this.pose,
         known,
         camera_axes: cameraAxes,
-        state: state.gcode_state || null,
+        state: calibration ? 'CALIBRATION' : state.gcode_state || null,
         stage: Number.isInteger(state.stg_cur) ? state.stg_cur : null,
-        job: this.job,
+        job: calibration ? null : this.job,
         line: programTime == null ? null : program.line[pos.rec] ?? null,
         program_time: programTime,
       },

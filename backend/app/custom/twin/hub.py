@@ -19,6 +19,7 @@ import pathlib
 import time
 from typing import Any
 
+from . import calib
 from .jobs import JobManager, norm_name
 from .motion_recorder import MotionRecorder
 from .recorder import Recorder
@@ -116,6 +117,7 @@ class TwinHub:
         self._motion: MotionRecorder | None = None
         self._vision_socket = os.environ.get("BAMBUDDY_CUSTOM_TWIN_VISION_SOCKET") if printer_id == 1 else None
         self._vision_pose: dict | None = None
+        self._calibration: dict | None = None
         self._start_pose: dict | None = None
 
     # ----- ciclo de vida (preguiçoso: começa no primeiro cliente/saúde) -----
@@ -137,6 +139,8 @@ class TwinHub:
             self._attach()
             if self._vision_socket:
                 self._tasks.append(self.loop.create_task(self._vision_ticker(self._vision_socket)))
+            if self.printer_id == calib.VISION_PRINTER_ID and calib.socket_path():
+                self._tasks.append(self.loop.create_task(self._calibration_ticker()))
             if self._record:
                 self._motion = MotionRecorder(self._record_motion)
                 self._tasks.append(self.loop.create_task(self._motion.run()))
@@ -318,6 +322,7 @@ class TwinHub:
             "since_pr": round(now - self.state.pr_at, 3) if self.state.pr_at else None,
             "plate_wait": self.plate_wait(),
             "vision": public_pose(self._vision_pose, now),
+            "calibration": self._calibration,
             "recording": self.rec is not None,
         }
 
@@ -383,6 +388,18 @@ class TwinHub:
             else:
                 self._vision_pose = None
                 await asyncio.sleep(0.4)
+
+    async def _calibration_ticker(self) -> None:
+        while True:
+            motion = await calib.read_motion() if self.clients or self.rec is not None else None
+            if motion != self._calibration:
+                if self.rec:
+                    closed = {"run": self._calibration["run"], "step": None} if self._calibration else {}
+                    self.rec.write("calibration", motion or closed)
+                self._calibration = motion
+                if self._dirty is not None:
+                    self._dirty.set()
+            await asyncio.sleep(0.10 if motion else 0.4)
 
     def health(self) -> dict:
         j = self.jobs.current
