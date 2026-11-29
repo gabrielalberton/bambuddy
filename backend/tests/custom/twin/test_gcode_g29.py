@@ -25,6 +25,17 @@ def test_g29_serpentine_alternates_direction():
     assert first_row == sorted(first_row) and second_row == sorted(second_row, reverse=True)
 
 
+def test_a1_leveling_records_central_reference_before_grid():
+    prog = interpret(["G1 X0 Y0 Z5", "M1002 gcode_claim_action : 1", "G29 A1 X4 Y4 I248 J248"])
+    (leveling,) = [event for event in prog.events if event.kind == "leveling"]
+    assert leveling.line == 3
+    assert leveling.t < leveling.a < prog.total_time
+    ref = prog.t.index(leveling.a)
+    assert (prog.x[ref], prog.y[ref], prog.z[ref]) == (128, 128, 0)
+    # Durante a grade, o recuo entre toques é de 2 mm.
+    assert max(z for t, z in zip(prog.t, prog.z, strict=True) if t >= leveling.a + 2.6) == 2
+
+
 def test_homing_events_mark_stage_and_axis_completion():
     program = interpret(["M1002 gcode_claim_action : 13", "G28 X", "G1 X128 F6000", "G28 Z P0 T140", "G28"])
     homes = [event for event in program.events if event.kind == "home"]

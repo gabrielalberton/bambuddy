@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from . import gcode, pack
 
 log = logging.getLogger("custom.twin.jobs")
-PARSER_VERSION = "4"
+PARSER_VERSION = "5"
 CACHE_MAX_FILES = 8
 CACHE_MAX_BYTES = 200 * 1024 * 1024
 ACTIVE_STATES = ("PREPARE", "RUNNING", "PAUSE", "FINISH", "FAILED")

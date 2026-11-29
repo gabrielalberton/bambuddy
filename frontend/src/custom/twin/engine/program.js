@@ -28,6 +28,7 @@ export class Program {
     this.layers = ev.layer.map(([line, t, n]) => ({ line, t, n }));
     this.claims = ev.claim.map(([line, t, n]) => ({ line, t, n }));
     this.homes = (ev.home || []).map(([line, t0, t1, mask, stage]) => ({ line, t0, t1, mask, stage }));
+    this.levelings = (ev.leveling || []).map(([line, t0, reference]) => ({ line, t0, reference }));
     this.swaps = (ev.swap || []).map(([line, t, n, c]) => ({ line, t, n, c }));
     this.tools = ev.tool.map(([line, t, n]) => ({ line, t, n }));
     this.holds = ev.hold.map(([line, t0, t1, s, a, dir]) => ({ line, t0, t1, s, a, dir }));

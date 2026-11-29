@@ -45,6 +45,8 @@ def pack(prog: Program, colors: list[str], job: dict) -> tuple[bytes, str]:
             ev["claim"].append([e.line, round(e.t, 3), int(e.a)])
         elif e.kind == "home":
             ev["home"].append([e.line, round(e.t, 3), round(e.b, 3), int(e.a), int(e.c)])
+        elif e.kind == "leveling":
+            ev.setdefault("leveling", []).append([e.line, round(e.t, 3), round(e.a, 3)])
         elif e.kind == "tool":
             ev["tool"].append([e.line, round(e.t, 3), int(e.a)])
         elif e.kind == "hold":

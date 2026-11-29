@@ -70,4 +70,39 @@ describe('Twin: reancoragem por estágio da A1', () => {
     tr.feed({ ...state, mc_print_sub_stage: 0, home_flag: 7 }, 69);
     expect(tr.T + tr.corr).toBeCloseTo(45);
   });
+
+  it('aguarda a referência de Z antes de percorrer a grade de nivelamento', () => {
+    const p = { ...program([[14, 0], [1, 10]]), levelings: [{ line: 5, t0: 10, reference: 20 }] };
+    const tr = new Tracker(p as never, { lat: 0, calib0: 0.8 });
+    const state = { gcode_state: 'RUNNING', stg_cur: 14, layer_num: 0, home_flag: 7, mc_print_sub_stage: 0 };
+    tr.feed(state, 0);
+    for (let now = 0.1; now < 20; now += 0.1) tr.update(now);
+    expect(tr.T).toBe(10);
+
+    const preparing = { ...state, stg_cur: 1, home_flag: 3, mc_print_sub_stage: 1 };
+    tr.feed(preparing, 20);
+    for (let now = 20.1; now < 45; now += 0.1) tr.update(now);
+    expect(tr.T).toBe(20);
+    expect(tr.waiting).toBe(true);
+
+    tr.feed({ ...preparing, home_flag: 7 }, 45, 0.4);
+    expect(tr.T + tr.corr).toBeCloseTo(20.4);
+    tr.feed({ ...preparing, home_flag: 7 }, 45.2);
+    expect(tr.diag.leveling).toBe(1);
+    expect(tr.vel()).toBeCloseTo(1);
+    expect(tr.update(45.3)).toBeGreaterThan(20);
+    tr.feed({ ...preparing, home_flag: 7, mc_print_sub_stage: 2 }, 46);
+    expect(tr.vel()).toBeCloseTo(0.8);
+  });
+
+  it('permite abrir o twin quando o Z já foi referenciado', () => {
+    const p = { ...program([[1, 10]]), levelings: [{ line: 5, t0: 10, reference: 20 }] };
+    const tr = new Tracker(p as never, { lat: 0 });
+    const state = { gcode_state: 'RUNNING', stg_cur: 1, layer_num: 0, home_flag: 7, mc_print_sub_stage: 1 };
+    tr.feed(state, 0);
+    for (let now = 0.1; now < 25; now += 0.1) tr.update(now);
+    expect(tr.T).toBeGreaterThan(20);
+    expect(tr.waiting).toBe(false);
+    expect(tr.diag.leveling ?? 0).toBe(0);
+  });
 });

@@ -14,6 +14,9 @@ const LAT = 1.0;           // s: atraso típico entre a A1 executar e nós receb
 const RUNNING = new Set(['RUNNING', 'PREPARE']);
 const STAGE_ANCHORED = new Set([2, 13, 24, 4, 8, 3, 14, 1, 0]);
 const LAYER_ANCHOR_FRESH = 45;
+const STAGE_LEVELING = 1;
+const STAGE_CLEANING = 14;
+const Z_REFERENCED = 4;
 
 export class Tracker {
   constructor(prog, opts = {}) {
@@ -42,10 +45,12 @@ export class Tracker {
     this.activeHome = null;
     this.homeIndex = -1;
     this.recoveringHeat = false;
+    this.leveling = null;
+    this.probing = false;
     this.diag = { anchors: 0, snaps: 0 };
   }
 
-  vel() { return this.speed * this.calib * this.scale; }
+  vel() { return (this.probing ? 1 : this.speed * this.calib) * this.scale; }
 
   // ---- entrada de estado ----
   feed(s, now, age = 0, extra = {}) {
@@ -62,6 +67,8 @@ export class Tracker {
       this.mode = 'finished';
       this.activeHome = null;
       this.recoveringHeat = false;
+      this.leveling = null;
+      this.probing = false;
       if (!this.locked) {                          // página aberta com a impressão já concluída: mostra a peça pronta, cabeçote estacionado
         this.T = this.p.total; this.corr = 0; this.locked = true; this.scale = 0; this.tLast = now; this.finished = true;
         return;
@@ -87,11 +94,13 @@ export class Tracker {
     if (!this.locked) {
       this.joinFromState(s, now, age, anchors, extra);
       this.trackHome(s, now, age);
+      this.trackLeveling(s, now, age);
       return;
     }
     for (const a of anchors) this.applyAnchor(a, now, age);
     this.trackStage(s, now, age);
     this.trackHome(s, now, age);
+    this.trackLeveling(s, now, age);
   }
 
   extractAnchors(s, now, age) {
@@ -236,7 +245,7 @@ export class Tracker {
 
   applyAnchor(a, now, age) {
     this.diag.anchors++;
-    const v = this.speed * this.calib;
+    const v = a.rate ?? this.speed * this.calib;
     const Tobs = a.T + (this.o.lat + age) * v;
     const cur = this.T + this.corr;
     if (a.kind === 'layer') {
@@ -352,6 +361,28 @@ export class Tracker {
     this.diag.homingStart = (this.diag.homingStart || 0) + 1;
   }
 
+  trackLeveling(s, now, age) {
+    if (Number(s.stg_cur) !== STAGE_LEVELING || Number(s.mc_print_sub_stage) !== 1 || Number(s.layer_num) > 0) {
+      this.leveling = null;
+      this.probing = false;
+      return;
+    }
+    const flags = Number(s.home_flag);
+    if (s.home_flag == null || !Number.isInteger(flags) || this.probing) return;
+    if (!(flags & Z_REFERENCED)) {
+      const clock = this.T + this.corr;
+      // A perda do bit durante a rotina distingue o novo toque da referência anterior.
+      for (const event of this.p.levelings ?? []) {
+        if (!this.leveling || Math.abs(event.reference - clock) < Math.abs(this.leveling.reference - clock)) this.leveling = event;
+      }
+    } else if (this.leveling) {
+      // As velocidades das rotinas do firmware são independentes do modo de impressão.
+      this.applyAnchor({ T: this.leveling.reference, w: 1, kind: 'home', rate: 1 }, now, age);
+      this.probing = true;
+      this.diag.leveling = (this.diag.leveling || 0) + 1;
+    }
+  }
+
   released(h, now) {
     const s = this.s;
     const st = this.holdSt.get(h) || { enter: now, seen: false };
@@ -401,6 +432,7 @@ export class Tracker {
       const nx = this.m73[this.m73i + 1];
       if (nx && this.T > nx.t - 1.0) v *= Math.max(0.04, Math.min(1, (nx.t + 1.2 - this.T) / 2.2));
     }
+    const before = this.T;
     this.T += v * dt;
     if (this.corr !== 0) {
       let step = this.corr * (1 - Math.exp(-dt / this.o.tau));
@@ -416,6 +448,19 @@ export class Tracker {
     if (this.activeHome?.stage === 13 && this.T >= this.activeHome.t1) {
       this.T = this.activeHome.t1;
       this.waiting = true;
+    }
+    if (this.mode === 'running') {
+      if (Number(this.s.stg_cur) === STAGE_CLEANING && !this.lastLayer) {
+        const next = this.p.levelings?.find((event) => before <= event.t0 && event.t0 <= this.T);
+        if (next) {
+          this.T = next.t0;
+          this.waiting = true;
+        }
+      }
+      if (this.leveling && !this.probing && this.leveling.reference <= this.T) {
+        this.T = this.leveling.reference;
+        this.waiting = true;
+      }
     }
     const h = this.p.holdAt(this.T);
     if (h && this.mode === 'running') {

@@ -90,7 +90,7 @@ WORD = re.compile(r"([A-Za-z])\s*(-?[0-9]*\.?[0-9]+(?:e-?[0-9]+)?)")
 
 @dataclass
 class Event:
-    kind: str  # m73 | layer | claim | tool | hold | filament_swap
+    kind: str  # m73 | layer | claim | home | leveling | tool | hold | filament_swap
     line: int
     t: float = 0.0
     rec: int = 0  # índice do primeiro registro posterior ao evento
@@ -722,8 +722,9 @@ class Interpreter:
     def _g29(self, w: dict[str, float]) -> None:
         """Nivelamento da mesa (A1: toque com o bico em grade). Sintetiza uma varredura em serpentina.
 
-        Medido na A1 real (2026-11-26, `G29 A1 X4 Y4 I248 J248`): pontos a 16 mm de cada borda da área, passo ~36 mm, ou seja 7 colunas
-        (X=20…236) x 7 linhas, serpentina, ~1,3 s por ponto (~62 s a grade) depois de ~12 s de preparação.
+        Medido na A1 (2026-11-25/26, `G29 A1 X4 Y4 I248 J248`): 7 × 7 pontos em
+        serpentina, a 16 mm das bordas, com passo de 36 mm. A grade durou cerca
+        de 62 s nas duas execuções. O tempo para referenciar o Z variou.
         """
         self._barrier()
         x0, y0 = w.get("X", 0.0), w.get("Y", 0.0)
@@ -733,19 +734,47 @@ class Interpreter:
         inset, pitch = 16.0, 36.0
         nx = max(2, round((sx - 2 * inset) / pitch) + 1)
         ny = max(2, round((sy - 2 * inset) / pitch) + 1)
-        z_hover = 5.0
-        self._wait(12.0)
+        automatic = self.stage == 1 and w.get("A") == 1
+        z_hover = 2.0 if automatic else 5.0
+        if automatic:
+            self._leveling_reference(z_hover)
+        else:
+            self._wait(12.0)
         for iy in range(ny):
             yy = y0 + inset + (sy - 2 * inset) * iy / (ny - 1)
+            # Nos dois vídeos, as linhas de volta demoram mais entre os toques.
+            dwell = (0.96 if iy % 2 else 0.77) if automatic else 0.25
             for ix in range(nx):
                 xx = x0 + inset + (sx - 2 * inset) * (ix if iy % 2 == 0 else nx - 1 - ix) / (nx - 1)
                 self._add_block(xx, yy, z_hover, 0.0, 300)
                 self._barrier()
                 self._add_block(xx, yy, 0.0, 0.0, 12)
                 self._barrier()
-                self._wait(0.25)
+                self._wait(dwell)
                 self._add_block(xx, yy, z_hover, 0.0, 20)
                 self._barrier()
+
+    def _leveling_reference(self, z_hover: float) -> None:
+        """Referência central em X/Z antes da grade (vídeos reais de 2026-11-25/26)."""
+        start = self.t
+        center_y = 128.0
+        clearance = max(self.z, Z_CLEAR_FOR_X)
+        for x, y, z, feed in (
+            (self.x, self.y, clearance, 30),
+            (HOME_X, self.y, clearance, 90),
+            (HOME_Z_X, center_y, clearance, 140),
+            (HOME_Z_X, center_y, max(clearance, 40.0), 20),
+            (HOME_Z_X, center_y, 0.0, Z_HOME_FEED),
+        ):
+            self._add_block(x, y, z, 0.0, feed)
+            self._barrier()
+        self._wait(0.4)
+        referenced = self.t
+        for z in (20.0, z_hover):
+            self._add_block(self.x, self.y, z, 0.0, 20)
+            self._barrier()
+        self._wait(2.6 - (self.t - referenced))
+        self.prog.events.append(Event("leveling", self.lineno, t=start, a=referenced))
 
     def _m(self, cmd: str, rest: str) -> None:
         P = self.prog
