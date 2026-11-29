@@ -622,3 +622,23 @@ no escopo de acesso do usuário. Operação e manutenção em [docs/plotter.md](
 | `frontend/src/App.tsx` | Lazy pages e rota index | Carrega o editor sob demanda atrás de `printers:read`. |
 | `frontend/src/components/Layout.tsx` | `defaultNavItems` / `isHidden` | Inclui o item do menu conforme a disponibilidade informada pela API. |
 | `backend/app/main.py` | `on_print_start` / `plate_detection_enabled` | Dispensa a detecção de objeto somente quando o início corresponde ao plot recém-despachado pelo Bambuddy para aquela A1. |
+
+## Rodízio da linha de purga (`custom(purge-rotation)`, 2026-11-29)
+
+Pedido do Gabriel: cada impressão enviada pelo Bambuddy desenha a linha de purga da A1 no próximo local livre de
+uma grade de 18 locais na frente da placa; o Bambuddy guarda quais já têm linha e o botão **Limpei as linhas**
+zera essa memória. A impressão é barrada (item da fila falho + Web Push) quando a peça não cabe com as linhas que
+já estão na placa. Regras, grade, riscos e API em [docs/rodizio-purga.md](docs/rodizio-purga.md).
+
+- Código nosso: `backend/app/custom/purge_rotation/` (`layout`, `gcode`, `planner`, `store`, `hooks`, `router`);
+  `frontend/src/custom/printer/PurgeRotationChip.tsx`, desenhado por `PrinterPrefsChips` (sem gancho novo no
+  frontend do upstream); textos `custom.purge.*`.
+- Dados: `data/custom/purge_rotation.json` (sem tabela nova).
+- Interruptores: `BAMBUDDY_CUSTOM_PURGE_ROTATION=0` desliga tudo; por impressora, a chave do painel (desligado
+  por padrão; só existe para a A1); `inner_rows` limita as fileiras dentro da área útil.
+- Pendência ligada a isto: verificação própria de prato vazio, em [TODO.md](TODO.md).
+
+| Gancho upstream | Âncora | Linhas | Efeito |
+|---|---|---|---|
+| `backend/app/services/print_scheduler.py` | `_start_print`, logo depois do bloco `# G-code injection for auto-print systems (#422)` e antes de `if end_gcode_injected:` | +8 | Chama `rotate_before_upload`. `None` = barrado (o item já foi marcado como falho pelo `_fail_dispatch` do upstream; o `finally` do `_dispatch_one` desfaz pré-aquecimento e reservas). Senão troca `file_path`/`injected_path` pela cópia com o G-code ajustado, que o upstream apaga depois do envio como faz com a cópia da injeção de G-code. Se o upstream renomear `file_path`, `injected_path`, `effective_plate_id`, `filename` ou `_fail_dispatch`, `backend/tests/custom/test_purge_rotation_dispatch.py` falha. |
+| `backend/app/main.py` | `on_print_start`, logo depois de `print_dispatch_context.adopt(printer_id)` | +3 | Confirma o local reservado ou registra a impressão que veio de fora. Nunca levanta. |
