@@ -19,6 +19,8 @@ export interface TwinOptions {
   jobUrl: (id: string) => string;
   /** URL do GLB opcional da A1 (404 = modelo procedural) */
   modelUrl?: (() => string) | null;
+  /** Envia a pose desenhada quando o SSE informa que a gravação está ativa. */
+  traceUrl?: string;
   tuning?: TwinTuning;
   /** expõe `window.__twin` (testes) */
   debug?: boolean;

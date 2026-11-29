@@ -111,6 +111,7 @@ class TwinHub:
         self.sim = False
         self._record = (os.environ.get("BAMBUDDY_CUSTOM_TWIN_RECORD", "0") == "1") if record is None else record
         self.rec: Recorder | None = None
+        self._recorded_job: tuple[str, str] | None = None
         self._vision_socket = os.environ.get("BAMBUDDY_CUSTOM_TWIN_VISION_SOCKET") if printer_id == 1 else None
         self._vision_pose: dict | None = None
         self._start_pose: dict | None = None
@@ -280,6 +281,16 @@ class TwinHub:
             settings = getattr(printer, "print_options", None)
             self.jobs.observe(s, clumping=getattr(settings, "nozzle_clumping_detector", None), initial_pose=self._start_pose)
         now = time.time()
+        job = self.jobs.current
+        if self.rec and job and job.status == "ready":
+            identity = job.id, job.source
+            if identity != self._recorded_job:
+                self.rec.write(
+                    "gcode",
+                    {"job": job.id, "source": job.source, "cache": job.cache_name, "params": job.params},
+                    now,
+                )
+                self._recorded_job = identity
         return {
             "ts": round(now, 3),
             "age": round(max(0.0, now - self.rx), 3) if self.rx else None,
@@ -290,6 +301,7 @@ class TwinHub:
             "since_pr": round(now - self.state.pr_at, 3) if self.state.pr_at else None,
             "plate_wait": self.plate_wait(),
             "vision": public_pose(self._vision_pose, now),
+            "recording": self.rec is not None,
         }
 
     def plate_wait(self) -> bool | None:

@@ -34,6 +34,7 @@ from backend.app.core.permissions import Permission
 
 from . import calib
 from .hub import MAX_CLIENTS, data_dir, get_hub
+from .trace import RenderTrace
 
 router = APIRouter(prefix="/custom/twin", tags=["custom-twin"])
 
@@ -185,6 +186,19 @@ async def twin_health(printer_id: int, _=RequirePrinterPermissionIfAuthEnabled(P
             if ln.startswith("VmRSS:"):
                 rss = int(ln.split()[1]) // 1024
     return {**get_hub(printer_id).health(), "rss_mb": rss}
+
+
+@router.post("/{printer_id}/trace", status_code=204)
+async def twin_trace(
+    printer_id: int, trace: RenderTrace, _=RequirePrinterPermissionIfAuthEnabled(Permission.CAMERA_VIEW)
+):
+    """Persiste o quadro exibido pelo navegador no mesmo registro do MQTT e da visão."""
+    await _printer_or_404(printer_id)
+    recorder = get_hub(printer_id).rec
+    if recorder is None:
+        raise HTTPException(404, "Twin recording is disabled")
+    await asyncio.to_thread(recorder.write, "twin", trace.model_dump())
+    return Response(status_code=204)
 
 
 def include_twin(app, prefix: str | None = None) -> list[str]:

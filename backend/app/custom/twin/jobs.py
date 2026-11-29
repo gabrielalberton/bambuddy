@@ -48,6 +48,7 @@ class Job:
     last_try: float = 0.0
     firmware_tag: str = ""
     params: dict | None = None
+    cache_name: str = ""
 
 
 def norm_name(s: str) -> str:
@@ -203,6 +204,7 @@ class JobManager:
             if self.current is not job:
                 return  # outro job começou enquanto este era interpretado
             job.blob_gz, job.id, job.source = gz, jid, src
+            job.cache_name = cache.name
             job.info = {**info, "gz": len(gz), "total_secs": round(time.time() - t0, 1)}
             job.status = "ready"
             log.info(

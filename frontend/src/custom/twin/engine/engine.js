@@ -10,6 +10,7 @@ import { PrintedObject } from './object.js';
 import { decodeJob } from './program.js';
 import { Tracker } from './sync.js';
 import { VisionMotion } from './vision.js';
+import { createTwinTrace } from './trace';
 import { createManualMotion, listenToTwinMotion, twinMotionStatus } from '../manualMotion';
 
 const REST = { x: 40, y: 170, z: 90 };
@@ -22,7 +23,7 @@ const constrainPose = ({ x, y, z }) => ({
 
 /**
  * @param {HTMLElement} container elemento que recebe o canvas (ocupa 100% dele)
- * @param {{ eventsUrl: () => string, jobUrl: (id: string) => string, modelUrl?: (() => string) | null,
+ * @param {{ eventsUrl: () => string, jobUrl: (id: string) => string, modelUrl?: (() => string) | null, traceUrl?: string,
  *           printerId?: number, onMotionStatus?: (status: 'unknown' | 'estimated' | 'print') => void, tuning?: { lead?: number, lat?: number, tau?: number, autoFocus?: boolean }, debug?: boolean, procedural?: boolean }} opts
  */
 // O GLB da A1 (~2,8 MB) vem com o token de stream na URL, que muda a cada sessão: o cache HTTP nunca acertava e o modelo
@@ -217,11 +218,12 @@ export function createTwin(container, opts) {
 
   // ---------- estado ----------
   const S = {
-    msg: null, s: {}, job: { status: 'none' }, jobId: '', prog: null, tracker: null, workerBusy: false,
+    msg: null, s: {}, job: { status: 'none' }, jobId: '', loadedJobId: null, prog: null, tracker: null, workerBusy: false,
     pose: { ...REST }, trays: [], lastMsgPerf: -1e9, bbox: null, zmax: 0, geom: null, buildT0: 0,
   };
   const manual = createManualMotion();
   const vision = new VisionMotion();
+  const trace = opts.traceUrl ? createTwinTrace(opts.traceUrl) : null;
   let motionMessage = null;
   let displayedMotion = 'unknown';
   function showMotion(status) {
@@ -280,6 +282,7 @@ export function createTwin(container, opts) {
       if (!r.ok) throw new Error(String(r.status));
       const prog = decodeJob(await r.arrayBuffer());
       if (disposed || S.jobId !== id) return;
+      S.loadedJobId = id;
       S.prog = prog; S.tracker = new Tracker(prog, { ...TRK_URL, ...(DEBUG && window.__trkOpts ? window.__trkOpts : {}) });
       if (S.s && S.s.gcode_state) {
         const now = performance.now() / 1000, m = S.msg || {};
@@ -305,7 +308,7 @@ export function createTwin(container, opts) {
     S.trays = (S.s.ams && S.s.ams.trays) || [];
     const age = msg.age || 0;
     if (S.job.status === 'ready' && S.job.id && S.job.id !== S.jobId) loadJob(S.job.id);
-    if (S.job.status === 'none' && S.prog) { S.prog = null; S.tracker = null; S.jobId = ''; }
+    if (S.job.status === 'none' && S.prog) { S.prog = null; S.tracker = null; S.jobId = ''; S.loadedJobId = null; }
     if (S.tracker) S.tracker.feed(S.s, nowPerf, age, { sincePR: msg.since_pr });
     vision.observe(msg, nowPerf, S.tracker);
     if (S.prog) applyPalette();
@@ -355,11 +358,13 @@ export function createTwin(container, opts) {
     const { homed, trackingPrint } = motionStatus(nowS);
     const stale = nowS - S.lastMsgPerf > 15;
     let target = REST, printing = false, showObj = false, T = 0, kind = 0;
+    let poseTime = null;
     const tr = S.tracker;
     if (tr && !stale) {
       T = tr.update(nowS);
       if (tr.locked) {
-        S.prog.posAt(Math.min(S.prog.total, Math.max(0, T + LEAD * tr.scale)), tmp);
+        poseTime = Math.min(S.prog.total, Math.max(0, T + LEAD * tr.scale));
+        S.prog.posAt(poseTime, tmp);
         target = constrainPose(tmp);
         kind = tmp.kind;
         const gs = S.s.gcode_state;
@@ -378,13 +383,29 @@ export function createTwin(container, opts) {
     S.pose.x += (target.x - S.pose.x) * k; S.pose.y += (target.y - S.pose.y) * k; S.pose.z += (target.z - S.pose.z) * k;
     model.setPose(S.pose.x, S.pose.y, S.pose.z);
     const cameraKnown = seen && ['x', 'y', 'z'].every((axis) => Number.isFinite(seen[axis]));
-    const poseKnown = cameraKnown || manual.referenced || (trackingPrint && homed && tr?.locked && !stale);
+    const poseKnown = Boolean(cameraKnown || manual.referenced || (trackingPrint && homed && tr?.locked && !stale));
     showMotion(cameraKnown ? 'camera' : manual.referenced ? 'estimated' : poseKnown ? 'print' : 'unknown');
     model.setLook({ nozzleTemp: S.s.nozzle_temper ?? 25, fan: (S.s.cooling_fan_speed ?? 0) / 15 + (kind === 1 ? 0.25 : 0), printing,
       unreliable: !poseKnown }, dt);
     object.update(T, dt, showObj && S.prog != null, printing ? 1 : 0);
     updateCamera(nowS);
     renderer.render(scene, camera);
+    if (trace && revealed && S.msg?.recording && Number.isFinite(S.msg.ts)) {
+      // Usa o relógio do servidor como origem e o tempo monotônico do navegador desde o SSE.
+      trace.capture(nowS, {
+        at: S.msg.ts + (nowS - S.lastMsgPerf),
+        ...S.pose,
+        known: poseKnown,
+        camera_axes: cameraPose
+          ? (Number.isFinite(seen.x) ? 1 : 0) + (Number.isFinite(seen.y) ? 2 : 0) + (Number.isFinite(seen.z) ? 4 : 0)
+          : 0,
+        state: S.s.gcode_state || null,
+        stage: Number.isInteger(S.s.stg_cur) ? S.s.stg_cur : null,
+        job: S.loadedJobId,
+        line: poseTime == null ? null : S.prog.line[tmp.rec] ?? null,
+        program_time: poseTime,
+      });
+    }
     // adaptação de qualidade: até 2x, desce em passos de 0,25 até PR_MIN (1,25x) só com FPS baixo de verdade
     fpsAcc += dt; fpsN++;
     if (fpsAcc > 2) {
@@ -401,7 +422,10 @@ export function createTwin(container, opts) {
   function updateRunning() {
     const run = !disposed && !document.hidden && onScreen;
     stats.paused = !run;
-    if (run) { lastT = performance.now(); renderer.setAnimationLoop(tick); } else renderer.setAnimationLoop(null);
+    if (run) { lastT = performance.now(); renderer.setAnimationLoop(tick); } else {
+      renderer.setAnimationLoop(null);
+      void trace?.flush();
+    }
   }
   const onVisibility = () => {
     if (document.hidden) disconnect(); else connect();
@@ -422,6 +446,7 @@ export function createTwin(container, opts) {
       if (disposed) return;
       disposed = true;
       renderer.setAnimationLoop(null);
+      void trace?.flush();
       abort.abort();
       unlisten?.();
       disconnect();

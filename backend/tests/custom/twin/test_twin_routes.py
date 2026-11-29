@@ -8,6 +8,8 @@ import pytest
 from httpx import AsyncClient
 
 from backend.app.custom.twin import hub as hubmod, router as twin_router
+from backend.app.custom.twin.jobs import Job
+from backend.app.custom.twin.recorder import Recorder
 from backend.app.main import app
 
 BASE = "/api/v1/custom/twin"
@@ -53,9 +55,9 @@ async def _camera_token(client: AsyncClient, jwt: str) -> str:
 def test_twin_routes_before_spa_catch_all():
     paths = [getattr(r, "path", "") for r in app.router.routes]
     twin = [r for r in app.router.routes if getattr(r, "path", "").startswith(BASE)]
-    assert len(twin) == 8
+    assert len(twin) == 9
     for r in twin:
-        post_only = r.path.endswith(("/reference", "/calibrate-pose/cancel"))
+        post_only = r.path.endswith(("/reference", "/calibrate-pose/cancel", "/trace"))
         expected = (
             {"POST"}
             if post_only
@@ -72,6 +74,54 @@ async def test_non_get_methods_are_refused(async_client: AsyncClient, printer_fa
     for m in ("POST", "PUT", "PATCH", "DELETE"):
         r = await async_client.request(m, f"{BASE}/{p.id}/health")
         assert r.status_code == 405, (m, r.status_code)
+
+
+async def test_record_rendered_position_and_gcode_identity(async_client: AsyncClient, printer_factory, tmp_path):
+    p = await printer_factory(model="A1")
+    hub = hubmod.TwinHub(p.id, record=False)
+    hubmod._hubs[p.id] = hub
+    path = f"{BASE}/{p.id}/trace"
+    job_id = "abc012def3456789"
+    frame = {
+        "at": 1795962000.25,
+        "seq": 0,
+        "x": 12.4,
+        "y": 137.0,
+        "z": 23.5,
+        "known": False,
+        "camera_axes": 5,
+        "state": "RUNNING",
+        "stage": 13,
+        "job": job_id,
+        "line": 310,
+        "program_time": 40.25,
+    }
+    payload = {"view": "12345678abcdef90", "samples": [frame]}
+    assert (await async_client.post(path, json=payload)).status_code == 404
+
+    hub.rec = Recorder(tmp_path, ())
+    hub.jobs.current = Job(
+        key="job",
+        status="ready",
+        id=job_id,
+        source="archive:71",
+        cache_name="digest-p1-v5.bin.gz",
+        params={"flags": {"g29_before_print_flag": 0}},
+    )
+    assert hub.snapshot()["recording"] is True
+    hub.snapshot()
+    admin = await _admin_jwt(async_client)
+    assert (await async_client.post(path, json=payload)).status_code == 401
+    jwt = await _user_jwt(async_client, admin, "traceviewer", ["camera:view"])
+    headers = {"Authorization": f"Bearer {jwt}"}
+    malformed = {"view": payload["view"], "samples": [{**frame, "known": 0}]}
+    assert (await async_client.post(path, json=malformed, headers=headers)).status_code == 422
+    assert (await async_client.post(path, json=payload, headers=headers)).status_code == 204
+    log = next(tmp_path.glob("a1-*.jsonl"))
+    code, shown = (json.loads(line) for line in log.read_text().splitlines())
+    assert code["src"] == "gcode" and code["d"]["source"] == "archive:71"
+    assert code["d"]["job"] == job_id and code["d"]["cache"] == "digest-p1-v5.bin.gz"
+    assert shown["src"] == "twin" and shown["d"] == payload
 
 
 async def test_auth_off_health_and_unknown_printer(async_client: AsyncClient, printer_factory):

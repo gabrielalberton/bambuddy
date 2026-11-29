@@ -28,6 +28,7 @@ GET /api/v1/custom/twin/stream/{id}/events   SSE (token de stream da câmera)   
 GET /api/v1/custom/twin/stream/{id}/job/{j}  pacote binário gzip                      sync.js (estimador) → Three.js
 GET /api/v1/custom/twin/stream/{id}/model.glb  GLB opcional (404 = procedural)        geom-worker (objeto)
 GET /api/v1/custom/twin/{id}/health          saúde, camera:view por cabeçalho
+POST /api/v1/custom/twin/{id}/trace         quadros do 3D, camera:view por cabeçalho
 ```
 
 - Backend: `backend/app/custom/twin/` — `gcode.py`, `pack.py`, `state.py`, `sim.py`, `recorder.py` portados quase sem
@@ -55,6 +56,17 @@ GET /api/v1/custom/twin/{id}/health          saúde, camera:view por cabeçalho
 - **Flags do firmware**: inferidas do `stg` anunciado (8 = calibração de extrusão, 1 = nivelamento), como antes.
 - **Gravações (recorder)**: mantidas, mas **desligadas** por padrão (`BAMBUDDY_CUSTOM_TWIN_RECORD=1` liga; JSONL em
   `<data>/custom/twin/recordings`, 200 MB no máximo, recusa linhas com access code/serial).
+
+Com a gravação ativa, cada vista 3D registra até 10 amostras de pose por segundo e as mudanças do indicador vermelho.
+A amostra representa o quadro que o navegador desenhou, já com a suavização. Contém X/Y/Z em mm, `known`
+(o mesmo sinal usado para a cor), `camera_axes` (bits 1, 2, 4 para X, Y, Z), estado, estágio e o ID, a linha e o
+tempo do G-code em uso. `src:gcode` associa o ID ao arquivo do Bambuddy, ao pacote em cache e aos parâmetros do parser.
+
+O JSONL traz `src:twin`, `src:mqtt` e `src:vision`. Compare `d.samples[].at` com os carimbos de captura da
+câmera e use `(d.view, d.samples[].seq)` para ordenar e deduplicar reenvios. O horário de cada amostra usa o
+último carimbo do servidor no SSE e o relógio monotônico do navegador, com a incerteza do trânsito do SSE.
+A vista registra enquanto está aberta e visível. Trocar para a câmera, minimizar a janela e pôr o PWA em
+segundo plano produzem intervalos sem amostras do 3D.
 
 ### Memória
 
@@ -86,7 +98,7 @@ permissão `camera:view`, escopo de impressoras de quem gerou) em `?token=`, por
 cabeçalho; o SSE reconfere a cada 30 s se quem abriu ainda pode ver (como o MJPEG). O middleware global do upstream só
 "sai da frente" para o prefixo `/api/v1/custom/twin/stream/` (entrada adicionada em tempo de execução em
 `PUBLIC_API_PREFIXES` por `include_twin`; se o upstream renomear a lista, as rotas passam a dar 401: falha fechada).
-`health` fica atrás do middleware e exige `camera:view` por cabeçalho. As rotas de visualização são GET. A rota POST de referência exige `printers:control` e escopo da impressora. O SSE
+`health` e `trace` ficam atrás do middleware e exigem `camera:view` por cabeçalho. As rotas de visualização são GET. A rota POST de referência exige `printers:control` e escopo da impressora. O SSE
 leva só a lista branca (`state.PUBLIC_KEYS`): nada de IP, serial, access code, SSID ou URL de câmera.
 
 ## Celular / PWA

@@ -6,6 +6,7 @@ import gzip
 import json
 import pathlib
 import shutil
+import threading
 import time
 
 
@@ -20,6 +21,7 @@ class Recorder:
         self.max_total = max_total_mb * 1024 * 1024
         self._fh = None
         self._path: pathlib.Path | None = None
+        self._lock = threading.Lock()
         self.refused = 0
 
     def _open(self) -> None:
@@ -34,13 +36,15 @@ class Recorder:
         line = json.dumps(
             {"t": round(t or time.time(), 3), "src": src, "d": payload}, ensure_ascii=False, separators=(",", ":")
         )
-        if any(s and s in line for s in self.secrets):
-            self.refused += 1  # defesa em profundidade: nunca persistir um segredo
-            return
-        if self._fh is None or (self._path and self._path.stat().st_size > self.max_file):
-            self._open()
-        assert self._fh
-        self._fh.write(line + "\n")
+        # MQTT escreve na thread do paho. A visão e a rota do navegador usam o loop ASGI.
+        with self._lock:
+            if any(s and s in line for s in self.secrets):
+                self.refused += 1  # defesa em profundidade: nunca persistir um segredo
+                return
+            if self._fh is None or (self._path and self._path.stat().st_size > self.max_file):
+                self._open()
+            assert self._fh
+            self._fh.write(line + "\n")
 
     def _prune(self) -> None:
         files = sorted(self.dir.glob("a1-*.jsonl*"), key=lambda p: p.stat().st_mtime)
@@ -56,6 +60,7 @@ class Recorder:
             files.pop(0).unlink()
 
     def close(self) -> None:
-        if self._fh:
-            self._fh.close()
-            self._fh = None
+        with self._lock:
+            if self._fh:
+                self._fh.close()
+                self._fh = None

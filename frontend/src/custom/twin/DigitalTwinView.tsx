@@ -35,6 +35,7 @@ export default function DigitalTwinView({ printerId, className = '' }: DigitalTw
         eventsUrl: () => withStreamToken(`${BASE}/${printerId}/events`),
         jobUrl: (id) => withStreamToken(`${BASE}/${printerId}/job/${encodeURIComponent(id)}`),
         modelUrl: () => withStreamToken(`${BASE}/${printerId}/model.glb`),
+        traceUrl: `/api/v1/custom/twin/${printerId}/trace`,
         debug: q.has('twinDebug'),
         procedural: q.get('twinModel') === 'procedural',
         tuning: { lead: Number(q.get('twinLead')) || 0 },
