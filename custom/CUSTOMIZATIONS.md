@@ -406,6 +406,11 @@ material, `KValueLine` (opcional) e trilha da barra por último.
   - listeners de `vite:preloadError` e `unhandledrejection` para os imports dinâmicos fora do `lazyPage`.
 - Teste: `custom/__tests__/chunkRecovery.test.tsx`.
 
+## Tradução da página no navegador (`custom(browser-translation)`)
+
+- `frontend/vite.config.ts` inclui o plugin de `frontend/src/custom/app/browserTranslation.ts`. O HTML sai com `translate="no"` e `google=notranslate`, para que a tradução do Chrome preserve os nós de texto que o React atualiza.
+- O seletor de idiomas do Bambuddy continua usando i18next. Para reativar a tradução do navegador em um build, use `BAMBUDDY_CUSTOM_DISABLE_BROWSER_TRANSLATION=0`.
+
 ## Bico e velocidade no card (`custom(printer-prefs)`, 2026-11-18)
 
 - Backend `backend/app/custom/printer_prefs/router.py`, registrado em `api.py`:

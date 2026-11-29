@@ -4,6 +4,7 @@ import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { preventBrowserTranslation } from './src/custom/app/browserTranslation'
 
 // Backend port for dev server proxy (default: 8000)
 const backendPort = process.env.BACKEND_PORT || '8000'
@@ -59,7 +60,7 @@ export default defineConfig({
   // fix for subpath reverse proxies (#1195, wontfix) is reverted — that
   // audience uses NPM + Cloudflare Tunnel at a real domain per the
   // documented workaround, which doesn't depend on this setting.
-  plugins: [react(), pdfjsRuntimeAssets()],
+  plugins: [react(), pdfjsRuntimeAssets(), preventBrowserTranslation()],
   build: {
     outDir: '../static',
     emptyOutDir: true,
