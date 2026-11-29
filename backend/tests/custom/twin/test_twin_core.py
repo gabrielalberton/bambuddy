@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import json
 import pathlib
+import shutil
 import struct
 import time
 import zipfile
@@ -306,6 +307,59 @@ async def test_twin_reopens_archived_plate_when_firmware_only_reports_3mf(tmp_pa
         assert job.source == "archive:12" and "-p4-" in job.cache_name
     finally:
         await hub.stop()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node é o runtime do motor do twin")
+async def test_backend_records_idle_motion_and_print_without_sse(tmp_path, monkeypatch):
+    socket_path = tmp_path / "pose.sock"
+    position = {"x": 58.0, "z": 108.0}
+
+    async def camera(_reader, writer):
+        writer.write((json.dumps({"at": time.time(), **position}) + "\n").encode())
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async def resolve(_pub, _name):
+        return archive, "archive:1", 1
+
+    archive = make_3mf(tmp_path / "job.gcode.3mf")
+    client = FakeClient()
+    client.state.state = "IDLE"
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_TWIN_VISION_SOCKET", str(socket_path))
+    monkeypatch.setattr(hubmod, "data_dir", lambda: tmp_path)
+    hub = hubmod.TwinHub(1, manager=FakeManager(client), resolve=resolve, record=True)
+    hub.jobs.in_process = True
+
+    async def recorded(predicate):
+        for _ in range(80):
+            rows = [
+                json.loads(line)
+                for path in (tmp_path / "recordings").glob("*.jsonl")
+                for line in path.read_text().splitlines()
+            ]
+            for row in rows:
+                if row["src"] == "twin_backend" and predicate(row["d"]):
+                    return row
+            await asyncio.sleep(0.05)
+        pytest.fail(f"Nenhuma amostra esperada do backend: {hub.health()}")
+
+    async with await asyncio.start_unix_server(camera, path=socket_path):
+        try:
+            hub.start()
+            idle = await recorded(lambda r: abs(r["x"] - 58) < 0.1)
+            assert idle["d"]["camera_axes"] == 5 and idle["d"]["known"] is False
+            position.update(x=75, z=117)
+            moved = await recorded(lambda r: abs(r["x"] - 75) < 0.1 and abs(r["z"] - 117) < 0.1)
+            assert moved["d"]["state"] == "IDLE" and moved["d"]["job"] is None
+            client.deliver(client.topic_subscribe, {"print": {"gcode_state": "RUNNING", "layer_num": 1}})
+            printing = await recorded(lambda r: r["line"] and r["known"])
+            assert printing["d"]["state"] == "RUNNING"
+            assert printing["d"]["job"] == hub.jobs.current.id
+            assert not hub.clients
+            client.assert_never_published()
+        finally:
+            await hub.stop()
 
 
 async def test_job_rebuilds_when_timelapse_option_arrives(tmp_path):

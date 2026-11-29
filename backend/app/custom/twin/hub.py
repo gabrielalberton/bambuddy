@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from .jobs import JobManager, norm_name
+from .motion_recorder import MotionRecorder
 from .recorder import Recorder
 from .state import PUBLIC_KEYS, PrinterState, record_view
 from .vision import public_pose, read_pose
@@ -112,6 +113,7 @@ class TwinHub:
         self._record = (os.environ.get("BAMBUDDY_CUSTOM_TWIN_RECORD", "0") == "1") if record is None else record
         self.rec: Recorder | None = None
         self._recorded_job: tuple[str, str] | None = None
+        self._motion: MotionRecorder | None = None
         self._vision_socket = os.environ.get("BAMBUDDY_CUSTOM_TWIN_VISION_SOCKET") if printer_id == 1 else None
         self._vision_pose: dict | None = None
         self._start_pose: dict | None = None
@@ -135,11 +137,18 @@ class TwinHub:
             self._attach()
             if self._vision_socket:
                 self._tasks.append(self.loop.create_task(self._vision_ticker(self._vision_socket)))
+            if self._record:
+                self._motion = MotionRecorder(self._record_motion)
+                self._tasks.append(self.loop.create_task(self._motion.run()))
+                self._dirty.set()
 
     async def stop(self) -> None:
+        self._detach()
         for t in self._tasks:
             t.cancel()
-        self._detach()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()
+        self._motion = None
         if self.rec:
             self.rec.close()
         self.loop = None
@@ -204,6 +213,7 @@ class TwinHub:
         before = self.state.raw.get("gcode_state")
         if before in ("IDLE", "FINISH", "FAILED") and p.get("gcode_state") in ("PREPARE", "RUNNING"):
             self._start_pose = public_pose(self._vision_pose, t)
+            self.jobs.current = None  # o mesmo arquivo pode imprimir de novo com outro ponto de partida
         self.state.update(p, source)
         self.rx = t
         self.n_reports += 1
@@ -318,20 +328,27 @@ class TwinHub:
     def encode(self) -> str:
         return json.dumps(self.snapshot(), separators=(",", ":"))
 
+    def _record_motion(self, sample: dict) -> None:
+        if self.rec:
+            self.rec.write("twin_backend", sample, sample["at"])
+
     async def _broadcaster(self) -> None:
         assert self._dirty
         while True:
             await self._dirty.wait()
             self._dirty.clear()
-            if self.clients:
-                msg = self.encode()
-                for q in list(self.clients):
-                    if q.full():
-                        try:
+            if self.clients or self._motion:
+                snapshot = self.snapshot()
+                if self._motion and self.rec:
+                    job = self.jobs.current
+                    path = self.jobs.cache_dir / job.cache_name if job and job.status == "ready" and job.cache_name else None
+                    self._motion.offer(snapshot, path)
+                if self.clients:
+                    msg = json.dumps(snapshot, separators=(",", ":"))
+                    for q in self.clients:
+                        if q.full():
                             q.get_nowait()
-                        except asyncio.QueueEmpty:
-                            pass
-                    q.put_nowait(msg)
+                        q.put_nowait(msg)
             await asyncio.sleep(0.04)  # coalesce: no máx. ~25 msgs/s
 
     async def _ticker(self) -> None:
@@ -348,8 +365,7 @@ class TwinHub:
 
     async def _vision_ticker(self, socket: str) -> None:
         while True:
-            active = self.state.raw.get("gcode_state") in ("PREPARE", "RUNNING", "PAUSE")
-            if self.clients or (self.rec is not None and active):
+            if self.clients or self.rec is not None:
                 pose = await read_pose(socket)
                 if pose != self._vision_pose:
                     self._vision_pose = pose
@@ -376,6 +392,7 @@ class TwinHub:
             "job_error": (j.error if j else ""),
             "state": self.state.raw.get("gcode_state"),
             "recorder_refused": self.rec.refused if self.rec else None,
+            "backend_pose_at": self._motion.last_sample if self._motion else None,
             "vision": public_pose(self._vision_pose, time.time()) is not None,
         }
 

@@ -54,19 +54,20 @@ POST /api/v1/custom/twin/{id}/trace         quadros do 3D, camera:view por cabe�
   impressora, depois biblioteca por nome; o 3MF é lido do disco (`to_absolute_path`). **Sem FTPS próprio**: se o
   Bambuddy não arquivou o job, o FTPS dele já falhou e repetir daqui só dobraria conexões na A1.
 - **Flags do firmware**: inferidas do `stg` anunciado (8 = calibração de extrusão, 1 = nivelamento), como antes.
-- **Gravações (recorder)**: mantidas, mas **desligadas** por padrão (`BAMBUDDY_CUSTOM_TWIN_RECORD=1` liga; JSONL em
-  `<data>/custom/twin/recordings`, 200 MB no máximo, recusa linhas com access code/serial).
+- **Gravações (recorder)**: `BAMBUDDY_CUSTOM_TWIN_RECORD=1` liga na inicialização do Bambuddy. O processo Node usa o
+  mesmo cálculo de pose, suavização e confiança da vista 3D e grava mesmo com zero visualizadores. A câmera é consultada
+  entre impressões também. O JSONL em `<data>/custom/twin/recordings` é rotativo, com limite de 200 MB, e recusa linhas
+  com access code/serial.
 
-Com a gravação ativa, cada vista 3D registra até 10 amostras de pose por segundo e as mudanças do indicador vermelho.
-A amostra representa o quadro que o navegador desenhou, já com a suavização. Contém X/Y/Z em mm, `known`
-(o mesmo sinal usado para a cor), `camera_axes` (bits 1, 2, 4 para X, Y, Z), estado, estágio e o ID, a linha e o
-tempo do G-code em uso. `src:gcode` associa o ID ao arquivo do Bambuddy, ao pacote em cache e aos parâmetros do parser.
+Em `src:twin_backend`, o servidor guarda cerca de 10 amostras por segundo, com gravação imediata nas mudanças de
+confiança e de estágio. Cada `d` tem X/Y/Z em mm, `known` (o mesmo sinal usado para a cor), `camera_axes` (bits 1, 2, 4
+para X, Y, Z), estado, estágio e o ID, a linha e o tempo do G-code em uso. O `d.at` é o horário do NUC. `src:gcode`
+associa o ID ao arquivo e às opções do parser. `src:mqtt` e `src:vision` guardam as observações que alimentam o modelo.
 
-O JSONL traz `src:twin`, `src:mqtt` e `src:vision`. Compare `d.samples[].at` com os carimbos de captura da
-câmera e use `(d.view, d.samples[].seq)` para ordenar e deduplicar reenvios. O horário de cada amostra usa o
-último carimbo do servidor no SSE e o relógio monotônico do navegador, com a incerteza do trânsito do SSE.
-A vista registra enquanto está aberta e visível. Trocar para a câmera, minimizar a janela e pôr o PWA em
-segundo plano produzem intervalos sem amostras do 3D.
+Amostras da tela aberta continuam disponíveis em `src:twin`, por cliente. Use `d.samples[].at` e deduplique reenvios por
+`(d.view, d.samples[].seq)`. A vista pode refletir previsões locais de botões manuais e opções como `twinLead`. Fora de
+impressão, o registro do servidor acompanha os eixos que a câmera publica. Nesta montagem o Y físico continua sem
+referência. O vídeo do Frigate serve de referência para os trechos em que a posição fica vermelha.
 
 ### Memória
 
@@ -191,10 +192,10 @@ enquanto o programa continua determinando o avanço do objeto impresso.
 Cada observação expira pelo timestamp da captura. Campos ausentes continuam com
 a fonte que o Twin já usava. O socket envia apenas os eixos e o timestamp aos
 clientes autorizados pelo SSE. O processo de visão abre o RTSP sob demanda e
-fecha sem consultas. Com `BAMBUDDY_CUSTOM_TWIN_RECORD=1`, o recorder existente
-guarda também as observações estruturadas durante a sessão (atalho para replays
-futuros com o G-code arquivado). O histórico gravado antes de ativar o recorder
-depende dos arquivos que já estiverem disponíveis.
+fecha sem consultas. Com `BAMBUDDY_CUSTOM_TWIN_RECORD=1`, o backend consulta o
+socket continuamente e guarda as observações estruturadas com o horário da
+captura. Para impressões anteriores à ativação, a cobertura depende das
+gravações disponíveis no Frigate.
 
 A coleta e a calibração ficam em `3d-printing/twin/vision`. O resultado do ajuste
 depende do stream, da montagem da câmera e da visibilidade dos alvos.

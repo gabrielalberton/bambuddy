@@ -201,6 +201,24 @@ async def twin_trace(
     return Response(status_code=204)
 
 
+def _start_recorder_with_app(app) -> None:
+    original = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(instance):
+        async with original(instance) as state:
+            hub = None
+            if enabled() and os.getenv("BAMBUDDY_CUSTOM_TWIN_RECORD") == "1":
+                hub = get_hub(calib.VISION_PRINTER_ID)
+            try:
+                yield state
+            finally:
+                if hub:
+                    await hub.stop()
+
+    app.router.lifespan_context = lifespan
+
+
 def include_twin(app, prefix: str | None = None) -> list[str]:
     """Registra as rotas do twin no app do Bambuddy ANTES do catch-all do SPA (`/{full_path:path}`). Idempotente."""
     if getattr(app.state, "custom_twin_included", False):
@@ -226,5 +244,6 @@ def include_twin(app, prefix: str | None = None) -> list[str]:
     stream_prefix = f"{prefix}/custom/twin/stream/"
     if isinstance(public, list) and stream_prefix not in public:
         public.append(stream_prefix)
+    _start_recorder_with_app(app)
     app.state.custom_twin_included = True
     return [getattr(r, "path", "") for r in added]

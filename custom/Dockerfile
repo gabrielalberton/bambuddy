@@ -8,6 +8,7 @@
 # Contexto do build: custom/.build/. Não use a raiz do repo como contexto: o
 # .dockerignore do upstream exclui static/.
 ARG BASE_VERSION=1.3.1
+FROM node:22-bookworm-slim AS twin-runtime
 FROM ghcr.io/maziggy/bambuddy:${BASE_VERSION}
 
 ARG BASE_VERSION
@@ -24,6 +25,7 @@ COPY static/ /app/static/
 # Backend nosso (pacote novo; não sobrescreve nada do upstream).
 RUN rm -rf /app/backend/app/custom
 COPY backend_custom/ /app/backend/app/custom/
+COPY --from=twin-runtime /usr/local/bin/node /usr/local/bin/node
 # Arquivos do upstream com ganchos do fork (lista gerada por build.sh a partir do git).
 COPY backend_hooks/ /app/
 

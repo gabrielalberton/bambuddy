@@ -59,6 +59,11 @@ cp "$ROOT"/custom/brand/png/*.png "$OUT/static/img/"
 rm -rf "$OUT/backend_custom"
 mkdir -p "$OUT/backend_custom"
 (cd "$ROOT/backend/app/custom" && tar --exclude='__pycache__' --exclude='*.pyc' -cf - .) | tar -xf - -C "$OUT/backend_custom"
+# Mesmos módulos de pose do navegador, usados pelo gravador do backend.
+TWIN_ENGINE="$OUT/backend_custom/twin/motion_engine"
+mkdir -p "$TWIN_ENGINE"
+cp "$ROOT/frontend/src/custom/twin/engine/"{motion,program,sync,vision}.js "$TWIN_ENGINE/"
+printf '%s\n' '{"type":"module"}' > "$TWIN_ENGINE/package.json"
 
 # Arquivos do upstream em backend/app que receberam ganchos do fork (ex.: notification_service.py
 # para o Web Push): copiados inteiros, na versão desta branch, que é a da base + o gancho.

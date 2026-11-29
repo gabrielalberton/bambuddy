@@ -8,18 +8,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { A1Model } from './printer.js';
 import { PrintedObject } from './object.js';
 import { decodeJob } from './program.js';
-import { Tracker } from './sync.js';
-import { VisionMotion } from './vision.js';
+import { TwinMotion } from './motion.js';
 import { createTwinTrace } from './trace';
-import { createManualMotion, listenToTwinMotion, twinMotionStatus } from '../manualMotion';
-
-const REST = { x: 40, y: 170, z: 90 };
-// Limites da cena A1; aplicados à visualização, sem alterar o comando enviado à máquina.
-const constrainPose = ({ x, y, z }) => ({
-  x: Math.min(270, Math.max(-50, x)),
-  y: Math.min(264, Math.max(-2, y)),
-  z: Math.min(260, Math.max(0, z)),
-});
+import { listenToTwinMotion } from '../manualMotion';
 
 /**
  * @param {HTMLElement} container elemento que recebe o canvas (ocupa 100% dele)
@@ -217,14 +208,15 @@ export function createTwin(container, opts) {
   }
 
   // ---------- estado ----------
+  const motion = new TwinMotion(LEAD);
   const S = {
-    msg: null, s: {}, job: { status: 'none' }, jobId: '', loadedJobId: null, prog: null, tracker: null, workerBusy: false,
-    pose: { ...REST }, trays: [], lastMsgPerf: -1e9, bbox: null, zmax: 0, geom: null, buildT0: 0,
+    get prog() { return motion.program; },
+    get tracker() { return motion.tracker; },
+    get pose() { return motion.pose; },
+    jobId: '', workerBusy: false, trays: [], bbox: null, zmax: 0, geom: null, buildT0: 0,
   };
-  const manual = createManualMotion();
-  const vision = new VisionMotion();
+  const manual = motion.manual;
   const trace = opts.traceUrl ? createTwinTrace(opts.traceUrl) : null;
-  let motionMessage = null;
   let displayedMotion = 'unknown';
   function showMotion(status) {
     if (status === displayedMotion) return;
@@ -235,14 +227,9 @@ export function createTwin(container, opts) {
     manual.reset();
     showMotion('unknown');
   }
-  function motionStatus(now) {
-    const status = twinMotionStatus(motionMessage, now - S.lastMsgPerf);
-    manual.observe(status);
-    return status;
-  }
   const unlisten = opts.printerId == null ? null : listenToTwinMotion(opts.printerId, {
     jog(delta) {
-      motionStatus(performance.now() / 1000);
+      motion.status(performance.now() / 1000);
       return manual.jog(delta);
     },
     reset: resetManual,
@@ -282,13 +269,7 @@ export function createTwin(container, opts) {
       if (!r.ok) throw new Error(String(r.status));
       const prog = decodeJob(await r.arrayBuffer());
       if (disposed || S.jobId !== id) return;
-      S.loadedJobId = id;
-      S.prog = prog; S.tracker = new Tracker(prog, { ...TRK_URL, ...(DEBUG && window.__trkOpts ? window.__trkOpts : {}) });
-      if (S.s && S.s.gcode_state) {
-        const now = performance.now() / 1000, m = S.msg || {};
-        // since_pr foi calculado no envio: soma o tempo decorrido desde a chegada da mensagem (o job demora)
-        S.tracker.feed(S.s, now, m.age || 0, { sincePR: m.since_pr != null ? m.since_pr + (now - S.lastMsgPerf) : null });
-      }
+      motion.setProgram(id, prog, performance.now() / 1000, { ...TRK_URL, ...(DEBUG && window.__trkOpts ? window.__trkOpts : {}) });
       applyPalette();
       S.workerBusy = true; S.buildT0 = performance.now();
       const maxTris = isMobile ? 900000 : 2200000;
@@ -300,17 +281,11 @@ export function createTwin(container, opts) {
   }
 
   function onMessage(msg) {
-    const nowPerf = performance.now() / 1000;
-    S.lastMsgPerf = nowPerf;
-    S.msg = msg; S.s = msg.s || {}; S.job = msg.job || { status: 'none' };
-    motionMessage = msg;
-    motionStatus(nowPerf);
-    S.trays = (S.s.ams && S.s.ams.trays) || [];
-    const age = msg.age || 0;
-    if (S.job.status === 'ready' && S.job.id && S.job.id !== S.jobId) loadJob(S.job.id);
-    if (S.job.status === 'none' && S.prog) { S.prog = null; S.tracker = null; S.jobId = ''; S.loadedJobId = null; }
-    if (S.tracker) S.tracker.feed(S.s, nowPerf, age, { sincePR: msg.since_pr });
-    vision.observe(msg, nowPerf, S.tracker);
+    motion.observe(msg, performance.now() / 1000);
+    const job = msg.job || { status: 'none' };
+    S.trays = msg.s?.ams?.trays || [];
+    if (job.status === 'ready' && job.id && job.id !== S.jobId) loadJob(job.id);
+    if (job.status !== 'ready' && !motion.job) S.jobId = '';
     if (S.prog) applyPalette();
   }
 
@@ -326,9 +301,8 @@ export function createTwin(container, opts) {
     src.onmessage = (e) => { try { onMessage(JSON.parse(e.data)); } catch { /* ignora */ } };
     src.onerror = () => {
       if (es !== src) return;
-      motionMessage = null;
-      vision.reset();
-      resetManual();
+      motion.disconnect();
+      showMotion('unknown');
       // erro transitório: o EventSource reconecta sozinho. Fechado (ex.: 401 com token vencido): reabre com URL nova.
       if (src.readyState === EventSource.CLOSED) {
         es = null; stats.sse = 'closed';
@@ -338,9 +312,8 @@ export function createTwin(container, opts) {
     };
   }
   function disconnect() {
-    motionMessage = null;
-    vision.reset();
-    resetManual();
+    motion.disconnect();
+    showMotion('unknown');
     clearTimeout(retryTimer);
     if (es) { es.close(); es = null; }
     stats.sse = 'closed';
@@ -348,63 +321,24 @@ export function createTwin(container, opts) {
 
   // ---------- loop (pausado em segundo plano / fora da tela) ----------
   let lastT = performance.now();
-  const tmp = {};
   let fpsAcc = 0, fpsN = 0;
   function tick() {
     const nowP = performance.now();
     const dt = Math.min((nowP - lastT) / 1000, 0.1);
     lastT = nowP;
     const nowS = nowP / 1000;
-    const { homed, trackingPrint } = motionStatus(nowS);
-    const stale = nowS - S.lastMsgPerf > 15;
-    let target = REST, printing = false, showObj = false, T = 0, kind = 0;
-    let poseTime = null;
-    const tr = S.tracker;
-    if (tr && !stale) {
-      T = tr.update(nowS);
-      if (tr.locked) {
-        poseTime = Math.min(S.prog.total, Math.max(0, T + LEAD * tr.scale));
-        S.prog.posAt(poseTime, tmp);
-        target = constrainPose(tmp);
-        kind = tmp.kind;
-        const gs = S.s.gcode_state;
-        printing = (gs === 'RUNNING') && T >= (S.prog.layerStart[0]?.t ?? 0) - 1 && T < S.prog.total - 2;
-        showObj = true;
-      }
-    } else if (tr) { T = tr.T; showObj = true; target = S.pose; }
-    // placa liberada no Bambuddy depois do fim (plate_wait false fora de RUNNING/PREPARE/PAUSE): a peça saiu da mesa
-    if (showObj && S.msg && S.msg.plate_wait === false && !['RUNNING', 'PREPARE', 'PAUSE'].includes(S.s.gcode_state)) showObj = false;
-    if (manual.target) target = constrainPose(manual.target);
-    const seen = vision.current(nowS);
-    const cameraPose = seen && (!trackingPrint || !tr?.locked || tr.waiting || !vision.locked(nowS));
-    if (cameraPose) target = constrainPose({ ...target, ...seen });
-    // suavização curtíssima da pose (esconde correções do estimador)
-    const k = 1 - Math.exp(-dt / (cameraPose || manual.target || tr?.locked ? 0.035 : 0.6));
-    S.pose.x += (target.x - S.pose.x) * k; S.pose.y += (target.y - S.pose.y) * k; S.pose.z += (target.z - S.pose.z) * k;
-    model.setPose(S.pose.x, S.pose.y, S.pose.z);
-    const cameraKnown = seen && ['x', 'y', 'z'].every((axis) => Number.isFinite(seen[axis]));
-    const poseKnown = Boolean(cameraKnown || manual.referenced || (trackingPrint && homed && tr?.locked && !stale));
-    showMotion(cameraKnown ? 'camera' : manual.referenced ? 'estimated' : poseKnown ? 'print' : 'unknown');
-    model.setLook({ nozzleTemp: S.s.nozzle_temper ?? 25, fan: (S.s.cooling_fan_speed ?? 0) / 15 + (kind === 1 ? 0.25 : 0), printing,
-      unreliable: !poseKnown }, dt);
-    object.update(T, dt, showObj && S.prog != null, printing ? 1 : 0);
+    const { time, kind, printing, showObj, status, sample } = motion.step(nowS, dt);
+    const state = motion.msg?.s || {};
+    model.setPose(sample.x, sample.y, sample.z);
+    showMotion(status);
+    model.setLook({ nozzleTemp: state.nozzle_temper ?? 25, fan: (state.cooling_fan_speed ?? 0) / 15 + (kind === 1 ? 0.25 : 0), printing,
+      unreliable: !sample.known }, dt);
+    object.update(time, dt, showObj && S.prog != null, printing ? 1 : 0);
     updateCamera(nowS);
     renderer.render(scene, camera);
-    if (trace && revealed && S.msg?.recording && Number.isFinite(S.msg.ts)) {
+    if (trace && revealed && motion.msg?.recording && Number.isFinite(motion.msg.ts)) {
       // Usa o relógio do servidor como origem e o tempo monotônico do navegador desde o SSE.
-      trace.capture(nowS, {
-        at: S.msg.ts + (nowS - S.lastMsgPerf),
-        ...S.pose,
-        known: poseKnown,
-        camera_axes: cameraPose
-          ? (Number.isFinite(seen.x) ? 1 : 0) + (Number.isFinite(seen.y) ? 2 : 0) + (Number.isFinite(seen.z) ? 4 : 0)
-          : 0,
-        state: S.s.gcode_state || null,
-        stage: Number.isInteger(S.s.stg_cur) ? S.s.stg_cur : null,
-        job: S.loadedJobId,
-        line: poseTime == null ? null : S.prog.line[tmp.rec] ?? null,
-        program_time: poseTime,
-      });
+      trace.capture(nowS, { at: motion.msg.ts + (nowS - motion.lastMessageAt), ...sample });
     }
     // adaptação de qualidade: até 2x, desce em passos de 0,25 até PR_MIN (1,25x) só com FPS baixo de verdade
     fpsAcc += dt; fpsN++;
