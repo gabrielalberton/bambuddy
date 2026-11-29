@@ -95,10 +95,13 @@ class PlateTracker:
         gray = cv2.cvtColor(cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         for x, y, patch in self.anchors:
             h, w = patch.shape
-            window = gray[y - 6:y + h + 6, x - 6:x + w + 6]
+            left, top = max(0, x - 6), max(0, y - 6)
+            window = gray[top:y + h + 6, left:x + w + 6]
+            if window.shape[0] < h or window.shape[1] < w:
+                continue
             result = cv2.matchTemplate(window, patch, cv2.TM_CCOEFF_NORMED)
             _, score, _, (dx, dy) = cv2.minMaxLoc(result)
-            if score >= 0.72 and abs(dx - 6) <= 2 and abs(dy - 6) <= 2:
+            if score >= 0.72 and abs(left + dx - x) <= 2 and abs(top + dy - y) <= 2:
                 return True
         return False
 
