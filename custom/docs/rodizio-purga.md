@@ -151,7 +151,15 @@ Rollback sem mexer em código: desligar a chave **depois de limpar as linhas**.
   raspador de cabeçote (biblioteca 122, placa 4) com os locais 1 e 2 usados: local 3. Em ambos: início
   reconhecido, 35 linhas alteradas, `.gcode.md5` e zip conferidos, cópia temporária apagada.
 - Rodízio ligado na impressora às 13:42 (local 1 marcado pela linha antiga que estava na placa).
-- Na impressora: até 13:45 nenhum início reescrito tinha rodado. O resultado da 1ª impressão entra aqui.
+- Na impressora: a 1ª impressão com o início reescrito foi o adaptador de rosca (PETG, 222 camadas, 14:17 a
+  15:17), no **local 2**. Com a mesa parada, a câmera externa mostra a linha na margem da frente à esquerda
+  (X35-85), com a gota do começo e um rabicho curto na saída; a peça terminou inteira. Durante a impressão a
+  câmera sai com muito ruído e não serve para conferir a linha.
+- Observado nessa impressão: entre 14:19:52 e 14:21:04, no bloco de carga do filamento (`M620`...`M621`, troca
+  de PLA branco por PETG cinza, mesa recuada) e antes dos toques, apareceu um fio branco fino na margem da frente
+  (X~108-169 e X~2-25). Hipótese: baba do bico no deslocamento da troca de filamento. No início de fábrica os
+  toques e a linha passam nesse mesmo trecho; com a linha em outro local o fio fica exposto. Ficou fora do
+  caminho da peça. Não medido: se acontece em toda troca de filamento ou só com material que escorre mais.
 
 ## Código
 
