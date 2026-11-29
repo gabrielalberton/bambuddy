@@ -69,7 +69,8 @@ div:has(> div > [data-custom-speed-controls]) > div:last-child > button {
   width: auto;
   padding-inline: clamp(0.3rem, 1.5vw, 0.625rem);
 }
-[data-custom-speed-controls] {
+[data-custom-speed-controls],
+[data-custom-purge-controls] {
   flex-shrink: 0;
 }
 [data-testid='custom-speed-chip'] > svg {

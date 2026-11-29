@@ -4,6 +4,7 @@ import { CircleDot, Gauge } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import './compactCard.css';
 import { getAuthToken } from '../../api/client';
+import { PurgeRotationChip } from './PurgeRotationChip';
 
 /**
  * custom(printer-prefs): no card compacto, bico configurado e modo de velocidade sempre visíveis e trocáveis.
@@ -193,6 +194,7 @@ export function PrinterPrefsChips({
           </>
         )}
       </div>
+      <PurgeRotationChip printerId={printerId} canControl={canControl} onToast={onToast} />
     </>
   );
 }
