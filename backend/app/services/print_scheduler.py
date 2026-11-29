@@ -9480,6 +9480,14 @@ class PrintScheduler:
             except Exception as e:
                 logger.warning("Queue item %s: G-code injection failed, using original: %s", item.id, e)
 
+        # custom(purge-rotation): local da linha de purga; None = impressão barrada (item já marcado como falho)
+        from backend.app.custom.purge_rotation.hooks import rotate_before_upload as _purge_rotation
+
+        rotated = await _purge_rotation(self, db, item, printer, filename, file_path, effective_plate_id, injected_path)
+        if rotated is None:
+            return
+        file_path, injected_path = rotated
+
         # #2547: the finish-photo path can't learn from telemetry that this print
         # ends with user End G-code — which means the plate may be gone by the
         # time FINISH arrives (#1867). Flag it here; `on_print_start` binds it to

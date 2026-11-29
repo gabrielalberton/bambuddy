@@ -66,6 +66,10 @@ def install(app: FastAPI) -> list[str]:
         app.include_router(plotter_router, prefix=app_settings.api_prefix)
     else:
         logger.info("Plotter de caneta do fork desligado (BAMBUDDY_CUSTOM_PLOTTER)")
+    # Rodízio da linha de purga (custom/docs/rodizio-purga.md)
+    from .purge_rotation.router import router as purge_rotation_router
+
+    app.include_router(purge_rotation_router, prefix=app_settings.api_prefix)
     from .asset_404 import Asset404NoStoreMiddleware
 
     if not any(m.cls is Asset404NoStoreMiddleware for m in app.user_middleware):

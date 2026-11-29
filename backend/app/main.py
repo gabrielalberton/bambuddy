@@ -5017,6 +5017,9 @@ async def on_print_start(printer_id: int, data: dict):
     # Unconditional, so a print Bambuddy didn't dispatch drops the previous
     # print's flag instead of inheriting it.
     print_dispatch_context.adopt(printer_id)
+    from backend.app.custom.purge_rotation.hooks import on_print_start as _purge_rotation_start
+
+    _purge_rotation_start(printer_id, data)  # custom(purge-rotation): confirma o local da linha de purga
 
     # Cancel any active bed cooldown waiter for this printer
     if _bed_cool_waiters.pop(printer_id, None):
