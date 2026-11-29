@@ -146,7 +146,12 @@ Rollback sem mexer em código: desligar a chave **depois de limpar as linhas**.
 - Tempo do planejamento: mediana 1 s, máximo 9 s (G-code de 20 MB).
 - Tela conferida a 390 x 844 no card real: a linha de controles fecha em 375 px (largura útil do card), sem
   rolagem horizontal; o painel ocupa a parte de baixo da tela sem rolagem interna.
-- Na impressora: a 1ª impressão com o início reescrito é a do raspador de cabeçote (local 2), em 2026-11-29.
+- No servidor de produção (13:40, depois do deploy): o `_prepare` do gancho rodou sobre os dois arquivos que
+  esperavam na fila, sem enviar nada à impressora. Adaptador de rosca (biblioteca 127) com o local 1 usado: local 2;
+  raspador de cabeçote (biblioteca 122, placa 4) com os locais 1 e 2 usados: local 3. Em ambos: início
+  reconhecido, 35 linhas alteradas, `.gcode.md5` e zip conferidos, cópia temporária apagada.
+- Rodízio ligado na impressora às 13:42 (local 1 marcado pela linha antiga que estava na placa).
+- Na impressora: até 13:45 nenhum início reescrito tinha rodado. O resultado da 1ª impressão entra aqui.
 
 ## Código
 
