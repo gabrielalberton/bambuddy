@@ -253,7 +253,8 @@ class TwinHub:
             if archive is not None:
                 p = to_absolute_path(archive.file_path)
                 if p and p.is_file() and str(p).lower().endswith(".3mf"):
-                    return p, f"archive:{archive.id}", plate
+                    # Depois de reiniciar, a A1 pode reportar só o nome do 3MF.
+                    return p, f"archive:{archive.id}", plate or archive.plate_id
             if want:
                 files = (await db.execute(LibraryFile.active().limit(2000))).scalars().all()
                 cands = [f for f in files if norm_name(f.filename or "") == want] or [

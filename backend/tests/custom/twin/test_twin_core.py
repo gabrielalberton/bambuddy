@@ -282,6 +282,32 @@ def test_firmware_flags_and_plate():
     assert plate_of("/data/Metadata/plate_3.gcode") == 3 and plate_of("x.3mf", 2) == 2
 
 
+async def test_twin_reopens_archived_plate_when_firmware_only_reports_3mf(tmp_path, monkeypatch):
+    from backend.app import main
+
+    file = make_3mf(tmp_path / "job.gcode.3mf", plate=4)
+
+    async def archive(*_args, **_kwargs):
+        return SimpleNamespace(id=12, file_path=str(file), plate_id=4)
+
+    monkeypatch.setattr(main, "running_print_archive", archive)
+    client = FakeClient()
+    client.state.gcode_file = "job.3mf"
+    client.state.subtask_name = "job"
+    client.state.state = "FINISH"
+    hub = hubmod.TwinHub(1, cache_dir=tmp_path / "cache", manager=FakeManager(client), record=False)
+    hub.jobs.in_process = True
+    try:
+        hub.start()
+        hub.snapshot()
+        await hub.jobs._task
+        job = hub.jobs.current
+        assert job.status == "ready", job.error
+        assert job.source == "archive:12" and "-p4-" in job.cache_name
+    finally:
+        await hub.stop()
+
+
 async def test_job_rebuilds_when_timelapse_option_arrives(tmp_path):
     wrapped = "\nM1002 judge_flag timelapse_record_flag\nM622 J1\nG1 X-48.2 F6000\nM623\n"
     path = make_3mf(tmp_path / "job.gcode.3mf", GCODE + wrapped)
