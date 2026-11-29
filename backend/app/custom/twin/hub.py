@@ -113,6 +113,7 @@ class TwinHub:
         self.rec: Recorder | None = None
         self._vision_socket = os.environ.get("BAMBUDDY_CUSTOM_TWIN_VISION_SOCKET") if printer_id == 1 else None
         self._vision_pose: dict | None = None
+        self._start_pose: dict | None = None
 
     # ----- ciclo de vida (preguiçoso: começa no primeiro cliente/saúde) -----
     def start(self) -> None:
@@ -199,6 +200,9 @@ class TwinHub:
         self.loop.call_soon_threadsafe(self._apply, p, now, "mqtt")
 
     def _apply(self, p: dict, t: float, source: str) -> None:
+        before = self.state.raw.get("gcode_state")
+        if before in ("IDLE", "FINISH", "FAILED") and p.get("gcode_state") in ("PREPARE", "RUNNING"):
+            self._start_pose = public_pose(self._vision_pose, t)
         self.state.update(p, source)
         self.rx = t
         self.n_reports += 1
@@ -274,7 +278,7 @@ class TwinHub:
         if self.loop is not None:
             printer = getattr(self._client, "state", None)
             settings = getattr(printer, "print_options", None)
-            self.jobs.observe(s, clumping=getattr(settings, "nozzle_clumping_detector", None))
+            self.jobs.observe(s, clumping=getattr(settings, "nozzle_clumping_detector", None), initial_pose=self._start_pose)
         now = time.time()
         return {
             "ts": round(now, 3),

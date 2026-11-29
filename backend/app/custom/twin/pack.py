@@ -35,7 +35,7 @@ def pack(prog: Program, colors: list[str], job: dict) -> tuple[bytes, str]:
     kind = np.frombuffer(prog.kind, dtype="u1")
     attr = np.frombuffer(prog.attr, dtype="u2")
 
-    ev = {"m73": [], "layer": [], "claim": [], "tool": [], "hold": [], "swap": [], "layer_start": [], "temp": []}
+    ev = {"m73": [], "layer": [], "claim": [], "home": [], "tool": [], "hold": [], "swap": [], "layer_start": [], "temp": []}
     for e in prog.events:
         if e.kind == "m73":
             ev["m73"].append([e.line, round(e.t, 3), e.a, e.b])
@@ -43,6 +43,8 @@ def pack(prog: Program, colors: list[str], job: dict) -> tuple[bytes, str]:
             ev["layer"].append([e.line, round(e.t, 3), int(e.a)])
         elif e.kind == "claim":
             ev["claim"].append([e.line, round(e.t, 3), int(e.a)])
+        elif e.kind == "home":
+            ev["home"].append([e.line, round(e.t, 3), round(e.b, 3), int(e.a), int(e.c)])
         elif e.kind == "tool":
             ev["tool"].append([e.line, round(e.t, 3), int(e.a)])
         elif e.kind == "hold":
@@ -75,6 +77,7 @@ def pack(prog: Program, colors: list[str], job: dict) -> tuple[bytes, str]:
                 "filaments_used",
                 "curr_bed_type",
                 "layer_height",
+                "initial_xyz",
             )
             if k in m
         },

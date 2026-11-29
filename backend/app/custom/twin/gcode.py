@@ -180,8 +180,13 @@ class Interpreter:
         self.prog = Program()
         P = self.prog
         # estado modal
-        self.x = self.y = 0.0
-        self.z = 5.0
+        initial = (params or {}).get("initial_xyz", {})
+        self.x = initial.get("x", 0.0)
+        self.y = initial.get("y", 0.0)
+        self.z = initial.get("z", 5.0)
+        self.initial_z_known = "z" in initial
+        if initial:
+            P.meta["initial_xyz"] = initial
         self.e = 0.0
         self.abs_xyz = True
         self.abs_e = False
@@ -196,6 +201,7 @@ class Interpreter:
         self.jerk = [9.0, 9.0, 3.0, 3.0]
         self.cur_fil = 0
         self.cur_layer = 0
+        self.stage = -1
         self.cur_feature = 0
         self.cur_width = 0.42
         self.cur_height = 0.2
@@ -671,7 +677,8 @@ class Interpreter:
                 self.feed = w["F"] / 60.0
             nz = self.z + w.get("Z", 0.0) if not self.abs_xyz else w.get("Z", self.z)
             if w.get("S") == 2 and not self.abs_xyz and w.get("Z") == 40 and self.cur_layer == 0:
-                nz = Z_TOP  # subida do G-code de início observada com a câmera
+                # Antes da referência, o mesmo incremento parte de alturas diferentes.
+                nz = min(Z_TOP, nz) if self.initial_z_known else Z_TOP
             self._add_block(self.x, self.y, nz, 0.0, min(self.feed, 20.0))
             self._barrier()
         elif cmd in ("G39.4", "G29.4"):
@@ -688,6 +695,7 @@ class Interpreter:
         up = rest.upper().split()
         axes = {a[0] for a in up if a and a[0] in "XYZ"} or {"X", "Y", "Z"}
         self._barrier()
+        start = self.t
         if "Z" in axes and len(axes) == 3:
             self._add_block(self.x, self.y, max(self.z, 0) + 5, 0.0, 20)
         if "X" in axes:
@@ -708,6 +716,8 @@ class Interpreter:
             self._add_block(self.x, self.y, 0.0, 0.0, Z_HOME_FEED)
             self._barrier()
             self._wait(1.0)
+        mask = sum(1 << i for i, axis in enumerate("XYZ") if axis in axes)
+        self.prog.events.append(Event("home", self.lineno, t=start, a=mask, b=self.t, c=self.stage))
 
     def _g29(self, w: dict[str, float]) -> None:
         """Nivelamento da mesa (A1: toque com o bico em grade). Sintetiza uma varredura em serpentina.
@@ -751,7 +761,8 @@ class Interpreter:
         if cmd == "M1002":
             m = re.search(r"gcode_claim_action\s*:\s*(\d+)", rest)
             if m:
-                self._event("claim", a=int(m.group(1)))
+                self.stage = int(m.group(1))
+                self._event("claim", a=self.stage)
             return
         w = self._words(rest)
         if cmd == "M82":

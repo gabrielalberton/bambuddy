@@ -120,6 +120,22 @@ class FakeManager:
         return self.client
 
 
+def test_initial_position_latches_fresh_frame_only(tmp_path):
+    hub = hubmod.TwinHub(1, cache_dir=tmp_path)
+    at = 100.0
+    hub._apply({"gcode_state": "IDLE"}, at - 2, "mqtt")
+    hub._vision_pose = {"at": at - 1, "x": -20.0, "z": 200.0}
+    hub._apply({"gcode_state": "RUNNING"}, at, "mqtt")
+    assert hub._start_pose == hub._vision_pose
+    hub._vision_pose = {"at": at + 1, "x": 128.0, "z": 240.0}
+    hub._apply({"gcode_state": "PAUSE"}, at + 2, "mqtt")
+    hub._apply({"gcode_state": "RUNNING"}, at + 3, "mqtt")
+    assert hub._start_pose["z"] == 200
+    hub._apply({"gcode_state": "FINISH"}, at + 4, "mqtt")
+    hub._apply({"gcode_state": "RUNNING"}, at + 5, "mqtt")
+    assert hub._start_pose is None
+
+
 # ---------- portados do twin avulso ----------
 
 

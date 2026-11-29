@@ -38,6 +38,10 @@ export class Tracker {
     this.lineT = null; this.lineTAt = 0; this.lineOk = 0; this.lineBad = 0; this.lineHist = []; this.lineTrusted = false; this.hasLine = false;
     this.lastA = null; this.unloadAt = null; this.prevAms = null; this.holdSt = new Map(); this.prevStg = null; this.waiting = false; this.s = {}; this.nAnch = 0; this.finished = false;
     this.lastLayerA = null;
+    this.lastSubStage = null;
+    this.activeHome = null;
+    this.homeIndex = -1;
+    this.recoveringHeat = false;
     this.diag = { anchors: 0, snaps: 0 };
   }
 
@@ -47,6 +51,7 @@ export class Tracker {
   feed(s, now, age = 0, extra = {}) {
     this.s = s;
     const gs = s.gcode_state;
+    const wasPaused = this.mode === 'paused';
     const mag = s.spd_mag ? s.spd_mag / 100 : (({ 1: .5, 2: 1, 3: 1.24, 4: 1.66 })[s.spd_lvl] || 1);
     if (this.tLast !== null) this.update(now);
     if (mag !== this.speed) {
@@ -55,6 +60,8 @@ export class Tracker {
     }
     if (gs === 'FINISH') {
       this.mode = 'finished';
+      this.activeHome = null;
+      this.recoveringHeat = false;
       if (!this.locked) {                          // página aberta com a impressão já concluída: mostra a peça pronta, cabeçote estacionado
         this.T = this.p.total; this.corr = 0; this.locked = true; this.scale = 0; this.tLast = now; this.finished = true;
         return;
@@ -68,17 +75,23 @@ export class Tracker {
       this.lastA = this.lastLayerA = null;
       this.scale = this.corr = 0;
       if (!this.locked) this.joinFromState(s, now, age, [], extra);
+      this.trackHome(s, now, age);
       return;
     }
     if (!RUNNING.has(gs)) { this.mode = 'idle'; return; }
     this.mode = 'running';
+    this.recoveringHeat = Number.isFinite(this.p.meta?.initial_xyz?.z)
+      && Number(s.stg_cur) === 13 && Number(s.mc_print_sub_stage) === 2
+      && !Number(s.layer_num) && (wasPaused || this.recoveringHeat);
     const anchors = this.extractAnchors(s, now, age);
     if (!this.locked) {
       this.joinFromState(s, now, age, anchors, extra);
+      this.trackHome(s, now, age);
       return;
     }
     for (const a of anchors) this.applyAnchor(a, now, age);
     this.trackStage(s, now, age);
+    this.trackHome(s, now, age);
   }
 
   extractAnchors(s, now, age) {
@@ -236,7 +249,7 @@ export class Tracker {
       this.lastLayerA = { T: a.T, now: at };
       this.lastA = null;
       this.diag.layers = (this.diag.layers || 0) + 1;
-    } else if (a.kind !== 'stage') {
+    } else if (a.kind !== 'stage' && a.kind !== 'home') {
       if (this.lastA && now - this.lastA.now >= 10) {
         if (!this.holdBetween(this.lastA.T, a.T) && this.mode === 'running' && !this.lastA.paused) {
           const meas = (Tobs - this.lastA.T) / (now - this.lastA.now);
@@ -300,6 +313,45 @@ export class Tracker {
     if (this.holdSt.size > 64) this.holdSt.clear();
   }
 
+  trackHome(s, now, age) {
+    const sub = s.mc_print_sub_stage == null ? null : Number(s.mc_print_sub_stage);
+    const began = sub === 1 && this.lastSubStage !== 1;
+    this.lastSubStage = sub;
+    const stage = Number(s.stg_cur);
+    const home = this.activeHome;
+    if (Number(s.layer_num) > 0 || (home && home.stage !== stage)) this.activeHome = null;
+    if (sub === null || Number(s.layer_num) > 0) return;
+    // O primeiro homing desce de uma altura variável. Usa seus eventos
+    // como âncora se o programa partiu de uma altura observada.
+    if (stage === 13 && !Number.isFinite(this.p.meta?.initial_xyz?.z)) return;
+    if (this.activeHome && sub !== 1) {
+      this.activeHome = null;
+      if ((Number(s.home_flag) & home.mask) === home.mask) {
+        if (this.mode === 'paused') {
+          this.T = home.t1;
+          this.corr = 0;
+        } else {
+          this.applyAnchor({ T: home.t1, w: 1, kind: 'home' }, now, age);
+        }
+        this.diag.homingEnd = (this.diag.homingEnd || 0) + 1;
+      }
+    }
+    if (!began || this.mode !== 'running' || !this.p.homes?.length) return;
+    const cur = this.T + this.corr;
+    let maxDistance = 30;
+    for (let i = this.homeIndex + 1; i < this.p.homes.length; i++) {
+      const candidate = this.p.homes[i], distance = Math.abs(candidate.t0 - cur);
+      if (candidate.stage === stage && distance < maxDistance) {
+        this.activeHome = candidate;
+        maxDistance = distance;
+      }
+    }
+    if (!this.activeHome) return;
+    this.homeIndex = this.p.homes.indexOf(this.activeHome);
+    this.applyAnchor({ T: this.activeHome.t0, w: 1, kind: 'home' }, now, age);
+    this.diag.homingStart = (this.diag.homingStart || 0) + 1;
+  }
+
   released(h, now) {
     const s = this.s;
     const st = this.holdSt.get(h) || { enter: now, seen: false };
@@ -336,6 +388,10 @@ export class Tracker {
     const dt = Math.min(Math.max(now - this.tLast, 0), 0.25);
     this.tLast = now;
     if (!this.locked || this.mode === 'paused') return this.T;
+    if (this.recoveringHeat) {
+      this.waiting = true;
+      return this.T;
+    }
     const target = this.mode === 'running' ? 1 : 0;
     this.scale += (target - this.scale) * (1 - Math.exp(-dt / 0.25));
     if (Math.abs(this.scale - target) < 0.002) this.scale = target;
@@ -357,6 +413,10 @@ export class Tracker {
     this.T = Math.min(Math.max(this.T, 0), this.p.total);
     // esperas
     this.waiting = false;
+    if (this.activeHome?.stage === 13 && this.T >= this.activeHome.t1) {
+      this.T = this.activeHome.t1;
+      this.waiting = true;
+    }
     const h = this.p.holdAt(this.T);
     if (h && this.mode === 'running') {
       const rel = this.released(h, now);

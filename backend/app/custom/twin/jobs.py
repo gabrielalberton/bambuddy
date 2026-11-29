@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from . import gcode, pack
 
 log = logging.getLogger("custom.twin.jobs")
-PARSER_VERSION = "3"
+PARSER_VERSION = "4"
 CACHE_MAX_FILES = 8
 CACHE_MAX_BYTES = 200 * 1024 * 1024
 ACTIVE_STATES = ("PREPARE", "RUNNING", "PAUSE", "FINISH", "FAILED")
@@ -145,7 +145,7 @@ class JobManager:
         self._idle_since = 0.0
         self._task: asyncio.Task | None = None
 
-    def observe(self, pub: dict, *, clumping: bool | None = None) -> None:
+    def observe(self, pub: dict, *, clumping: bool | None = None, initial_pose: dict | None = None) -> None:
         """Chamada a cada snapshot (barata, no event loop): decide se precisa carregar outro job."""
         state = pub.get("gcode_state")
         name = (pub.get("subtask_name") or "").strip() or norm_name(pub.get("gcode_file") or "")
@@ -163,6 +163,10 @@ class JobManager:
         self._idle_since = 0.0
         key = f"{name}|{pub.get('gcode_file', '')}"
         params, tag = firmware_params(pub.get("stg"), pub.get("timelapse"), clumping)
+        if initial_pose:
+            xyz = {axis: round(initial_pose[axis], 1) for axis in "xyz" if axis in initial_pose}
+            params = {**(params or {}), "initial_xyz": xyz}
+            tag += "".join(f"-{axis}{value:g}" for axis, value in xyz.items())
         if cur is not None and cur.key == key and state in ("FINISH", "FAILED"):
             # O fim da gravação não muda os ramos do G-code já executado.
             tag = cur.firmware_tag

@@ -48,4 +48,26 @@ describe('Twin: reancoragem por estágio da A1', () => {
     expect(tr.update(33)).toBe(paused);
     expect(tr.corr).toBe(0);
   });
+
+  it('aguarda o reaquecimento após pausa entre o homing de X e o de Z', () => {
+    const p = {
+      ...program([[13, 10]]),
+      meta: { initial_xyz: { z: 130 } },
+      homes: [{ stage: 13, t0: 10, t1: 12, mask: 1 }, { stage: 13, t0: 20, t1: 45, mask: 4 }],
+    };
+    const tr = new Tracker(p as never, { lat: 0 });
+    const state = { gcode_state: 'RUNNING', stg_cur: 13, layer_num: 0, home_flag: 0, mc_print_sub_stage: 1 };
+    tr.feed(state, 0);
+    expect(tr.diag.homingStart).toBe(1);
+    tr.feed({ ...state, gcode_state: 'PAUSE', mc_print_sub_stage: 0, home_flag: 3 }, 3);
+    expect(tr.T).toBe(12);
+    tr.feed({ ...state, mc_print_sub_stage: 2, home_flag: 3 }, 30);
+    for (let now = 30.1; now < 43; now += 0.1) tr.update(now);
+    expect(tr.T).toBe(12);
+    tr.feed({ ...state, home_flag: 3 }, 44);
+    expect(tr.T + tr.corr).toBeCloseTo(20);
+    expect(tr.diag.homingStart).toBe(2);
+    tr.feed({ ...state, mc_print_sub_stage: 0, home_flag: 7 }, 69);
+    expect(tr.T + tr.corr).toBeCloseTo(45);
+  });
 });
