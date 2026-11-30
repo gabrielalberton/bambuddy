@@ -34,6 +34,7 @@ from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import PrinterScope
 from backend.app.core.row_visibility import archive_scope_clause, whole_archive_scope_clause
+from backend.app.custom.a1_print_filenames import normalize_filename
 from backend.app.models.archive import PrintArchive
 from backend.app.models.filament import Filament
 from backend.app.models.print_log import INCLUDE_OPEN_RUNS, PrintLogEntry
@@ -4984,7 +4985,7 @@ async def upload_archive(
         raise HTTPException(400, "File must be a .3mf file")
 
     # Save uploaded file temporarily — strip directory components to prevent path traversal
-    safe_filename = _safe_filename(file.filename)
+    safe_filename = normalize_filename(_safe_filename(file.filename))
     temp_path = (
         settings.archive_dir / "temp" / safe_filename
     )  # SEC-PATH-OK: safe_filename = _safe_filename(...) basename-stripped above
@@ -5051,7 +5052,7 @@ async def upload_archives_bulk(
             errors.append({"index": index, "filename": file.filename or "unknown", "error": "Not a .3mf file"})
             continue
 
-        safe_filename = _safe_filename(file.filename)
+        safe_filename = normalize_filename(_safe_filename(file.filename))
         temp_path = (
             settings.archive_dir / "temp" / safe_filename
         )  # SEC-PATH-OK: safe_filename = _safe_filename(...) basename-stripped above

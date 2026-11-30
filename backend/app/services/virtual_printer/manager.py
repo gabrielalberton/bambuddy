@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from backend.app.core.config import settings as app_settings
+from backend.app.custom.a1_print_filenames import normalize_filename
 from backend.app.models.virtual_printer import (
     VP_MODE_ARCHIVE,
     VP_MODE_PROXY,
@@ -805,6 +806,7 @@ class VirtualPrinterInstance:
                 archive = await service.archive_print(
                     printer_id=None,
                     source_file=file_path,
+                    original_filename=normalize_filename(file_path.name),
                     print_data={
                         "status": "archived",
                         "source": "virtual_printer",
@@ -1126,6 +1128,7 @@ class VirtualPrinterInstance:
                 archive = await service.archive_print(
                     printer_id=None,
                     source_file=file_path,
+                    original_filename=normalize_filename(file_path.name),
                     print_data={
                         "status": "archived",
                         "source": "virtual_printer",

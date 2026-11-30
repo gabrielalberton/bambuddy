@@ -565,6 +565,17 @@ Detalhes e medições: [camera-h264](docs/camera-h264.md).
 | Arquivo | Âncora | Efeito |
 |---|---|---|
 | `backend/app/api/routes/library.py` e `archives.py` | rotas de fatiamento e `_run_slicer_with_fallback` | Exige o diâmetro nos endpoints e valida o alvo em `backend/app/custom/a1_slicing.py`. Impressos registra o bico encontrado no 3MF novo. |
+
+### Nomes de arquivo enviados à A1
+
+`BAMBUDDY_CUSTOM_A1_PRINT_FILENAMES=1` ajusta os nomes de 3MF e G-code na entrada e na gravação de novos fatiados. Quando precisa encurtar ou substituir caracteres, preserva o início legível, acrescenta um identificador derivado do nome e conserva a extensão. O envio FTP usa até 55 bytes, tamanho já aceito pela A1 local. A regra também é aplicada na saída para arquivos existentes e de pastas externas. O Bambuddy reaproveita o nome do arquivo do histórico para identificar reimpressões e aceita o nome devolvido pela impressora no encerramento.
+
+| Arquivo | Âncora | Efeito |
+|---|---|---|
+| `backend/app/api/routes/library.py` | upload, ZIP, importação, edição de nome e saídas do fatiador | Aplica `normalize_filename` de `backend/app/custom/a1_print_filenames.py` aos nomes recebidos ou gerados. |
+| `backend/app/api/routes/archives.py` e `backend/app/services/virtual_printer/manager.py` | upload para Impressos e criação do arquivo da impressora virtual | Normaliza o nome antes de gravar o arquivo no histórico. |
+| `backend/app/services/print_scheduler.py` | `_start_print`, caminho FTP | Usa o mesmo nome no FTP, no MQTT e no registro do G-code enviado. |
+| `backend/app/main.py` | associação de início/fim, recuperação e `_cleanup_sd_card_after_print` | Reconhece o nome enviado para o arquivo do histórico e usa o caminho correspondente na limpeza do cartão. |
 | `backend/app/api/routes/slicer_presets.py`, `slicer_pipelines.py` e schemas correspondentes | listagens | Expõem os perfis de máquina permitidos por diâmetro. `list_unified_presets` passa cada nível por `only_a1_presets` (1 linha). |
 | `backend/app/api/routes/pipeline_runs.py` e `backend/app/schemas/{pipeline_run,slicer}.py` | criação, nova tentativa e requisição de fatiamento | Validam o valor explícito antes de enfileirar e repassam a escolha ao trabalho. |
 | `backend/app/services/slice_preview.py` | entrada de `get_preview_filaments` | Usa os metadados de projetos para outras impressoras. |

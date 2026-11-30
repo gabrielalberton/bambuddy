@@ -232,7 +232,8 @@ class TwinHub:
 
         from backend.app.api.routes.library import to_absolute_path
         from backend.app.core import database
-        from backend.app.main import _normalise_subtask_name, running_print_archive
+        from backend.app.custom.a1_print_filenames import dispatch_name_forms
+        from backend.app.main import _archive_name_forms, _normalise_subtask_name, running_print_archive
         from backend.app.models.archive import PrintArchive
         from backend.app.models.library import LibraryFile
         from backend.app.models.print_queue import PrintQueueItem
@@ -279,9 +280,13 @@ class TwinHub:
                 archive_names = [(a, (norm_name(a.print_name or ""), norm_name(a.filename or ""))) for a in rows]
                 archive = next((a for a, names in archive_names if want in names), None)
                 if archive is None and echoed:
-                    # O firmware pode trocar os espaços por underscores antes de enviar o ID do job.
                     archive = next(
-                        (a for a, names in archive_names if echoed in map(_normalise_subtask_name, names)), None
+                        (
+                            a
+                            for a, names in archive_names
+                            if echoed in map(_normalise_subtask_name, names) or echoed in _archive_name_forms(a)
+                        ),
+                        None,
                     )
             if archive is not None:
                 p = to_absolute_path(archive.file_path)
@@ -294,6 +299,11 @@ class TwinHub:
                 cands = (
                     [f for f, n in file_names if n == want]
                     or [f for f, n in file_names if echoed and _normalise_subtask_name(n) == echoed]
+                    or [
+                        f
+                        for f, _ in file_names
+                        if echoed and echoed in map(_normalise_subtask_name, dispatch_name_forms(f.filename or ""))
+                    ]
                     or [f for f, n in file_names if n and (want.startswith(n) or n.startswith(want))]
                 )
                 for f in cands:

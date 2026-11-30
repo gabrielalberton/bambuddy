@@ -77,7 +77,7 @@ from backend.app.utils.ams_humidity import ams_humidity_percent
 from backend.app.utils.archive_paths import archive_photos_dir
 from backend.app.utils.color_utils import perceptual_color_distance
 from backend.app.utils.filament_types import canonical_filament_type
-from backend.app.utils.filename import InvalidFilenameError, derive_remote_filename, validate_print_filename
+from backend.app.utils.filename import InvalidFilenameError, validate_print_filename
 from backend.app.utils.library_paths import move_library_photos
 from backend.app.utils.local_time import utcnow_naive
 from backend.app.utils.printer_models import (
@@ -9497,7 +9497,9 @@ class PrintScheduler:
 
         # Upload to root directory (not /cache/) - the start_print command references
         # files by name only (ftp://{filename}), so they must be in the root
-        remote_filename = derive_remote_filename(filename)
+        from backend.app.custom.a1_print_filenames import dispatch_filename
+
+        remote_filename = dispatch_filename(filename, archive.filename if archive else None)
         remote_path = f"/{remote_filename}"
         billing_run_id = str(uuid.uuid4())
 

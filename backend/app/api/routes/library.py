@@ -45,6 +45,7 @@ from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import PrinterScope, ensure_model_target_allowed
 from backend.app.core.row_visibility import visible_row_clauses
 from backend.app.core.tasks import spawn_background_task
+from backend.app.custom.a1_print_filenames import normalize_filename
 from backend.app.custom.model_preview.service import queue_model_thumbnail
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile, LibraryFileTag, LibraryFolder
@@ -734,6 +735,8 @@ async def save_3mf_bytes_to_library(
         existing_row = existing.scalar_one_or_none()
         if existing_row is not None:
             return existing_row, True
+
+    filename = normalize_filename(filename)
 
     # Resolve target folder so writable-external destinations land on the
     # mount with the real filename, instead of being silently misrouted to
@@ -2534,6 +2537,7 @@ async def upload_file(
             validate_print_filename(filename)
         except InvalidFilenameError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        filename = normalize_filename(filename)
         # `ext` stays the trailing extension because the on-disk filename uses
         # it directly and the 3MF-parse branch below still gates on
         # `ext == ".3mf"`, which is correct for both `.3mf` and `.gcode.3mf`.
@@ -2862,7 +2866,7 @@ async def extract_zip_file(
                             target_folder_id = current_parent
 
                     # Extract file
-                    filename = os.path.basename(zip_path)
+                    filename = normalize_filename(os.path.basename(zip_path))
                     ext = os.path.splitext(filename)[1].lower()
 
                     # Generate unique filename for storage
@@ -5028,7 +5032,7 @@ async def slice_and_persist(
     # created -- and the library row shows it either way.
     base_name = model_filename.rsplit(".", 1)[0]
     safe_base = safe_path_component(base_name, fallback="sliced", max_bytes=MAX_FILENAME_BYTES - len(b".gcode.3mf"))
-    out_filename = f"{safe_base}.gcode.3mf"
+    out_filename = normalize_filename(f"{safe_base}.gcode.3mf")
     # Write next to the source when the source lives on an external mount
     # (#2810). The folder is loaded here rather than passed in because every
     # caller already has only the id.
@@ -5190,7 +5194,7 @@ async def slice_and_persist_as_archive(
     safe_base = safe_path_component(
         base_name, fallback=f"archive_{source_archive.id}", max_bytes=MAX_FILENAME_BYTES - reserve
     )
-    out_filename = f"{safe_base}.gcode.3mf"
+    out_filename = normalize_filename(f"{safe_base}.gcode.3mf")
     archive_subdir = f"{timestamp}_{safe_base}_sliced"
 
     archive_dir = (
@@ -5639,7 +5643,7 @@ async def update_file(
             validate_print_filename(data.filename)
         except InvalidFilenameError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        file.filename = data.filename
+        file.filename = normalize_filename(data.filename)
         # No print_name to keep in sync — library files display by filename,
         # and _without_print_name strips the embedded 3MF Title on import (#1489).
 

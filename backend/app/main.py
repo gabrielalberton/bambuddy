@@ -107,6 +107,7 @@ from backend.app.core.database import async_session, engine, init_db
 from backend.app.core.static_assets import AssetStaticFiles
 from backend.app.core.tasks import spawn_background_task
 from backend.app.core.websocket import ws_manager
+from backend.app.custom.a1_print_filenames import archive_filename_matches_echo, cleanup_filename, dispatch_name_forms
 from backend.app.services import kprofile_drift, pause_eta, print_dispatch_context, slot_unlink_grace
 from backend.app.services.ams_assignment_lock import get_ams_assignment_lock
 from backend.app.services.archive import ArchiveService, peek_plate_index_in_3mf, swap_plate_suffix
@@ -4691,7 +4692,7 @@ async def _decide_outcome_for_external_print(db, printer_id: int, observed_name:
 
     expected = await _queue_item_dispatched_name(db, dispatched_here)
     observed = (observed_name or "").strip()
-    if not expected or not observed or _dispatched_name_matches_echo(expected, observed):
+    if not expected or not observed or archive_filename_matches_echo(expected, observed):
         logger.info(
             "[CALLBACK] Not asking for the outcome on printer %s: queue item %s is still printing, so "
             "Bambuddy dispatched this run and the item's own ask-for-outcome flag decides.",
@@ -4972,7 +4973,7 @@ async def _dispatched_by_bambuddy(db, printer_id: int, filename: str | None, sub
     ).scalars()
     observed = [name for name in (subtask_name, (filename or "").rsplit("/", 1)[-1]) if name]
     return any(
-        _subtask_names_match(_subtask_name_from_filename(dispatched), _subtask_name_from_filename(seen))
+        archive_filename_matches_echo(dispatched, seen)
         for dispatched in dispatched_names
         if dispatched
         for seen in observed
@@ -8405,6 +8406,7 @@ def _archive_name_forms(archive) -> set[str]:
     if archive.print_name:
         forms.add(_normalise_subtask_name(archive.print_name))
     if archive.filename:
+        forms.update(map(_normalise_subtask_name, dispatch_name_forms(archive.filename)))
         forms.add(_normalise_subtask_name(archive.filename))
         for suffix in (".gcode.3mf", ".3mf"):
             if archive.filename.lower().endswith(suffix):
@@ -9029,7 +9031,7 @@ def _dispatched_name_matches_echo(expected: str, observed: str) -> bool:
 
 
 async def _queue_item_dispatched_name(db, item) -> str:
-    """The subtask name *item* was dispatched under, or "" when unknowable.
+    """The archive filename used to dispatch *item*, or "" when unknowable.
 
     A row with no archive, or an archive with no file name, is unverifiable
     rather than wrong; every caller answers that with its permissive branch.
@@ -9042,7 +9044,7 @@ async def _queue_item_dispatched_name(db, item) -> str:
     archive = await db.get(PrintArchive, item.archive_id)
     if archive is None or not archive.filename:
         return ""
-    return _subtask_name_from_filename(archive.filename)
+    return archive.filename
 
 
 async def _completion_belongs_to_queue_item(db, item, data: dict) -> bool:
@@ -9072,7 +9074,7 @@ async def _completion_belongs_to_queue_item(db, item, data: dict) -> bool:
         return True
 
     expected = _subtask_name_from_filename(archive.filename)
-    if not expected or _dispatched_name_matches_echo(expected, observed):
+    if not expected or archive_filename_matches_echo(archive.filename, observed):
         return True
 
     logging.getLogger(__name__).warning(
@@ -9140,7 +9142,6 @@ async def _cleanup_sd_card_after_print(
 
             if printer:
                 from backend.app.services.bambu_ftp import DeleteResult, delete_file_async
-                from backend.app.utils.filename import derive_remote_filename
 
                 # Primary candidate: the exact path the dispatcher uploaded to
                 # (derived from archive.filename via the same rule as upload).
@@ -9151,7 +9152,7 @@ async def _cleanup_sd_card_after_print(
                 # never resolved to an archive) and for older naming variants.
                 candidate_paths: list[str] = []
                 if archive_filename:
-                    candidate_paths.append(f"/{derive_remote_filename(archive_filename)}")
+                    candidate_paths.append(f"/{cleanup_filename(archive_filename, subtask_name)}")
                 for ext in (".3mf", ".gcode"):
                     fallback = f"/{subtask_name}{ext}"
                     if fallback not in candidate_paths:
@@ -9450,7 +9451,7 @@ async def _close_out_print(printer_id: int, data: dict):
                             (candidate.print_name and _subtask_names_match(candidate.print_name, name))
                             or (
                                 candidate.filename
-                                and _subtask_names_match(_subtask_name_from_filename(candidate.filename), name)
+                                and archive_filename_matches_echo(candidate.filename, name)
                             )
                             for name in reported
                         )

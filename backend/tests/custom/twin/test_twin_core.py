@@ -311,22 +311,26 @@ async def test_twin_reopens_archived_plate_when_firmware_only_reports_3mf(tmp_pa
         await hub.stop()
 
 
+@pytest.mark.parametrize("shortened", [False, True])
 async def test_twin_finds_archive_by_firmware_name(
-    tmp_path, monkeypatch, test_engine, printer_factory, archive_factory
+    tmp_path, monkeypatch, test_engine, printer_factory, archive_factory, shortened
 ):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from backend.app.core import database
+    from backend.app.custom.a1_print_filenames import dispatch_filename
 
     monkeypatch.setattr(database, "async_session", async_sessionmaker(test_engine, expire_on_commit=False))
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_A1_PRINT_FILENAMES", "1" if shortened else "0")
     printer = await printer_factory(model="A1")
-    file = make_3mf(tmp_path / "Raspador da mesa.gcode.3mf", plate=4)
+    stem = "Raspador da mesa " * 8 if shortened else "Raspador da mesa"
+    file = make_3mf(tmp_path / f"{stem}.gcode.3mf", plate=4)
     archive = await archive_factory(
         printer.id, filename=file.name, file_path=str(file), print_name="Projeto da mesa", plate_id=4
     )
     client = FakeClient()
     client.state.gcode_file = ""
-    client.state.subtask_name = "Raspador_da_mesa"
+    client.state.subtask_name = dispatch_filename(file.name).removesuffix(".3mf")
     client.state.subtask_id = "0"
     client.state.state = "FINISH"
     hub = hubmod.TwinHub(printer.id, cache_dir=tmp_path / "cache", manager=FakeManager(client), record=False)
