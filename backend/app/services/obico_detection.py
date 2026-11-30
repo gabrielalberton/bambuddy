@@ -284,7 +284,11 @@ class ObicoDetectionService:
 
     async def _capture_frame(self, printer_id: int) -> bytes | None:
         """Capture one JPEG frame from the printer camera. Returns None on failure."""
+        from backend.app.custom.obico_camera import capture_from_frigate
         from backend.app.services.failure_detection_camera import capture_detection_frame
+
+        if frame := await capture_from_frigate(printer_id):
+            return frame
 
         try:
             return await capture_detection_frame(

@@ -47,7 +47,7 @@ def _http() -> httpx.AsyncClient:
     return _client
 
 
-async def fetch_preview(printer_id: int) -> bytes:
+async def fetch_preview(printer_id: int, *, live_only: bool = False) -> bytes:
     url = preview_url(printer_id)
     if url is None:
         raise HTTPException(404, "Camera preview not configured")
@@ -59,6 +59,8 @@ async def fetch_preview(printer_id: int) -> bytes:
     body = resp.content
     if resp.status_code != 200 or not body.startswith(b"\xff\xd8") or len(body) > MAX_BYTES:
         raise HTTPException(502, "Camera preview unavailable")
+    if live_only and resp.headers.get("X-Frigate-Offline", "").lower() == "true":
+        raise HTTPException(502, "Camera preview is from an offline camera")
     return body
 
 

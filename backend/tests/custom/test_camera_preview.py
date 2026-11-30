@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import pytest
 
 from backend.app.custom import camera_preview
 
@@ -36,6 +37,26 @@ async def test_bad_upstream_is_502(async_client, monkeypatch):
         assert (await async_client.get(URL)).status_code == 502
     with _fake_client(exc=httpx.ConnectError("down")):
         assert (await async_client.get(URL)).status_code == 502
+
+
+@pytest.mark.parametrize("offline", [False, True])
+async def test_obico_uses_live_frigate_jpeg_or_its_standard_capture(monkeypatch, offline):
+    from backend.app.services.failure_detection_camera import capture_detection_frame
+    from backend.app.services.obico_detection import ObicoDetectionService
+
+    monkeypatch.setenv(camera_preview.ENV_URL, "http://frigate:5000/api/thingino_135/latest.jpg")
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_OBICO_FRIGATE_PRINTER_ID", "1")
+    response = httpx.Response(200, content=JPEG, headers={"X-Frigate-Offline": str(offline).lower()})
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    fallback = AsyncMock(spec=capture_detection_frame, return_value=b"main stream")
+    with (
+        patch.object(camera_preview, "_http", return_value=client),
+        patch("backend.app.services.failure_detection_camera.capture_detection_frame", fallback),
+    ):
+        result = await ObicoDetectionService()._capture_frame(1)
+    assert result == (b"main stream" if offline else JPEG)
+    assert fallback.await_count == int(offline)
 
 
 def test_only_env_http_urls():

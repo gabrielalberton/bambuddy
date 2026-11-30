@@ -263,6 +263,8 @@ frio). Detalhes e medições: `custom/docs/camera-previa.md`.
 - Upstream: **nenhuma linha nova** (usa os ganchos do twin em `CameraPage.tsx`/`EmbeddedCameraViewer.tsx`). Depende de
   o `<img>` do stream ter `src` com `/camera/stream` e do `PUBLIC_API_PREFIXES` em `main.py` (conferir ao atualizar).
 
+`BAMBUDDY_CUSTOM_OBICO_FRIGATE_PRINTER_ID=1` usa a imagem já decodificada do Frigate em cada consulta do Obico para a A1. O gancho em `backend/app/services/obico_detection.py`, no início de `_capture_frame`, chama `backend/app/custom/obico_camera.py`. Uma prévia marcada como offline ou indisponível aciona a captura padrão do Bambuddy.
+
 ## 6. Filamentos em lista no card da impressora (`custom(filaments)`)
 
 No modo impressora única, a seção FILAMENTS do card (página Impressoras) vira uma lista vertical minimalista: some o
