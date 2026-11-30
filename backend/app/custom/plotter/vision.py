@@ -66,12 +66,15 @@ class PlateTracker:
         return cv2.Sobel(smooth, cv2.CV_32F, 0, 1, ksize=3)
 
     def project(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-        world = np.stack([x, y, np.full_like(x, self.z)], axis=-1).reshape(-1, 1, 3).astype(float)
+        return self.project_xyz(np.stack([x, y, np.full_like(x, self.z)], axis=-1))
+
+    def project_xyz(self, xyz: np.ndarray) -> np.ndarray:
+        world = xyz.reshape(-1, 1, 3).astype(float)
         r, t = self.r, self.t
         if self.rotation is not None:
             r = cv2.Rodrigues(self.rotation @ cv2.Rodrigues(r)[0])[0].ravel()
             t = self.rotation @ t
-        return cv2.fisheye.projectPoints(world, r, t, self.k, self.d)[0].reshape(*x.shape, 2)
+        return cv2.fisheye.projectPoints(world, r, t, self.k, self.d)[0].reshape(*xyz.shape[:-1], 2)
 
     def rectify(self, frame: np.ndarray) -> np.ndarray:
         h, w = frame.shape[:2]

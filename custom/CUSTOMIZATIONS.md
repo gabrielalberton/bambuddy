@@ -265,6 +265,15 @@ frio). Detalhes e medições: `custom/docs/camera-previa.md`.
 
 `BAMBUDDY_CUSTOM_OBICO_FRIGATE_PRINTER_ID=1` usa a imagem já decodificada do Frigate em cada consulta do Obico para a A1. O gancho em `backend/app/services/obico_detection.py`, no início de `_capture_frame`, chama `backend/app/custom/obico_camera.py`. Uma prévia marcada como offline ou indisponível aciona a captura padrão do Bambuddy.
 
+### Confirmação de falha pelas duas câmeras da A1
+
+- `BAMBUDDY_CUSTOM_OBICO_DUAL_CAMERA_PRINTER_ID=1` usa a Thingino via Frigate e a câmera nativa, desde a primeira camada com a A1 em impressão. A captura nativa compartilha a conexão com a vista ao vivo.
+- `BAMBUDDY_CUSTOM_OBICO_PLATE_PROFILE` aponta para o perfil de câmera do twin. O prato observado e o Z recente do cabeçote delimitam a área da Thingino. A câmera nativa usa a área visível da impressora. As duas áreas excluem o coletor de purga.
+- Duas consultas consecutivas com suspeita em ambas as vistas, quadros distintos e até sete segundos entre as capturas confirmam a falha. Com ação `pause`, o Bambuddy confere o job MQTT e pede pausa. Uma suspeita persistente em uma vista aciona o evento `ai_failure_detection` para aviso. Ações do usuário e estado do job são conferidos de novo após a inferência.
+- A telemetria do twin inclui `src:obico`, com pontuação e horário de recebimento por câmera, posição da chapa no referencial da câmera, pose recente do cabeçote e ação. `custom/twin/obico-frames` guarda até 120 pares pela ordem de captura, um por minuto e ao emitir aviso ou pausa.
+- `backend/app/custom/twin/print_projection.py` projeta o material previsto até a camada reportada, usando o G-code do twin e a chapa localizada na Thingino. Com uma referência alinhada da confirmação de chapa limpa, guarda `projection.jpg` e as regiões claras fora do contorno em `metadata.json`. São dados para comparar os replays. A pausa exige o resultado das duas câmeras do Obico.
+- Gancho upstream em `backend/app/services/obico_detection.py`, na inicialização de `ObicoDetectionService` e em `_check_printer` depois de vincular a execução. A política e a captura ficam em `backend/app/custom/obico_dual.py`.
+
 ## 6. Filamentos em lista no card da impressora (`custom(filaments)`)
 
 No modo impressora única, a seção FILAMENTS do card (página Impressoras) vira uma lista vertical minimalista: some o

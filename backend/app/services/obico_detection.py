@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy import select
 
 from backend.app.core.database import async_session
+from backend.app.custom import obico_dual
 from backend.app.models.settings import Settings
 from backend.app.services.obico_smoothing import (
     ESCALATING_FACTOR,
@@ -100,6 +101,7 @@ class ObicoDetectionService:
     """Singleton service that polls the ML API and acts on sustained failures."""
 
     def __init__(self):
+        self._dual_camera = obico_dual.DualCameraCheck()
         self._task: asyncio.Task | None = None
         # printer_id -> PrintState (reset when a new print starts)
         self._states: dict[int, PrintState] = {}
@@ -323,6 +325,10 @@ class ObicoDetectionService:
             self._action_fired[printer_id] = False
         if job_id:
             self._print_ids[printer_id] = job_id
+
+        if obico_dual.enabled(printer_id):
+            await self._dual_camera.check(self, printer_id, status, settings, task_name, async_session)
+            return
 
         # Capture locally first, then hand Obico a nonce URL that returns the
         # cached bytes instantly. Obico's ML API is GET-only (/p/?img=URL) with a
