@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from . import calib
+from .dispatch import find_uploaded_gcode
 from .jobs import JobManager, norm_name
 from .motion_recorder import MotionRecorder
 from .recorder import Recorder
@@ -234,6 +235,7 @@ class TwinHub:
         from backend.app.main import _normalise_subtask_name, running_print_archive
         from backend.app.models.archive import PrintArchive
         from backend.app.models.library import LibraryFile
+        from backend.app.models.print_queue import PrintQueueItem
         from backend.app.services.printer_manager import resolve_plate_id
 
         st = self._client.state if self._client is not None else None
@@ -241,6 +243,18 @@ class TwinHub:
         want = norm_name(name)
         echoed = _normalise_subtask_name(want)
         async with database.async_session() as db:
+            if self._record and pub.get("gcode_state") in ("PREPARE", "RUNNING", "PAUSE"):
+                item = await db.scalar(
+                    select(PrintQueueItem)
+                    .where(PrintQueueItem.printer_id == self.printer_id, PrintQueueItem.status == "printing")
+                    .order_by(PrintQueueItem.started_at.desc())
+                    .limit(1)
+                )
+                if item is not None and item.billing_run_id:
+                    run_id = item.billing_run_id
+                    sent = await asyncio.to_thread(find_uploaded_gcode, data_dir() / "dispatch", run_id, name)
+                    if sent is not None:
+                        return sent[0], f"dispatch:{item.archive_id}:{run_id}", sent[1]
             archive = None
             if st is not None:
                 plate = resolve_plate_id(st)

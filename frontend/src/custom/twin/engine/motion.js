@@ -130,6 +130,7 @@ export class TwinMotion {
   step(now, dt) {
     const { homed, trackingPrint } = this.status(now);
     const state = this.msg?.s || {};
+    const paused = state.gcode_state === 'PAUSE';
     const stale = now - this.lastMessageAt > 15;
     const calibration = this.connected && !stale && !ACTIVE.has(state.gcode_state) && this.msg?.calibration;
     const program = this.program, tracker = this.tracker, pos = this.position;
@@ -160,14 +161,16 @@ export class TwinMotion {
     }
     const manualTarget = this.manual.target;
     if (manualTarget) target = constrainPose(manualTarget);
+    // A A1 pode estacionar fora da trajetória do job durante uma pausa.
+    if (paused) target = this.pose;
     const seen = this.vision.current(now);
-    const useCamera = seen && (!trackingPrint || !tracker?.locked || tracker.waiting || !this.vision.locked(now));
+    const useCamera = seen && (paused || !trackingPrint || !tracker?.locked || tracker.waiting || !this.vision.locked(now));
     if (useCamera) target = constrainPose({ ...target, ...seen });
     const gain = 1 - Math.exp(-dt / (useCamera || manualTarget || calibration || tracker?.locked ? 0.035 : 0.6));
     for (const axis of ['x', 'y', 'z']) this.pose[axis] += (target[axis] - this.pose[axis]) * gain;
 
     const cameraKnown = seen && ['x', 'y', 'z'].every(axis => Number.isFinite(seen[axis]));
-    const known = Boolean(cameraKnown || this.manual.referenced || (trackingPrint && homed && tracker?.locked && !stale));
+    const known = Boolean(cameraKnown || this.manual.referenced || (!paused && trackingPrint && homed && tracker?.locked && !stale));
     const cameraAxes = useCamera ? (Number.isFinite(seen.x) ? 1 : 0)
       | (Number.isFinite(seen.y) ? 2 : 0) | (Number.isFinite(seen.z) ? 4 : 0) : 0;
     const printing = programTime !== null && state.gcode_state === 'RUNNING'

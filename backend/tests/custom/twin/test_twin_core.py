@@ -10,10 +10,12 @@ import time
 import zipfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 
 from backend.app.custom.twin import hub as hubmod
+from backend.app.custom.twin.dispatch import capture_uploaded_gcode
 from backend.app.custom.twin.jobs import JobManager, firmware_params, plate_of, program_from_3mf
 from backend.app.custom.twin.recorder import Recorder
 from backend.app.custom.twin.state import PUBLIC_KEYS, PrinterState
@@ -338,6 +340,49 @@ async def test_twin_finds_archive_by_firmware_name(
         assert "-p4-" in hub.jobs.current.cache_name
     finally:
         await hub.stop()
+
+
+async def test_twin_uses_the_gcode_sent_for_this_run(
+    tmp_path, monkeypatch, test_engine, db_session, printer_factory, archive_factory
+):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from backend.app.core import database
+    from backend.app.models.print_queue import PrintQueueItem
+
+    monkeypatch.setattr(database, "async_session", async_sessionmaker(test_engine, expire_on_commit=False))
+    monkeypatch.setattr(hubmod, "data_dir", lambda: tmp_path)
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_TWIN_RECORD", "1")
+    printer = await printer_factory(model="A1")
+    original = make_3mf(tmp_path / "original.gcode.3mf", plate=4)
+    archive = await archive_factory(printer.id, filename=original.name, file_path=str(original), plate_id=4)
+    run_id = str(uuid4())
+    db_session.add(
+        PrintQueueItem(printer_id=printer.id, archive_id=archive.id, status="printing", plate_id=4, billing_run_id=run_id)
+    )
+    await db_session.commit()
+    effective = GCODE.replace("G1 X10 Y10 Z0.2", "G1 X22 Y5.5 Z0.2")
+    uploaded = make_3mf(tmp_path / "upload.3mf", effective, plate=4)
+    await capture_uploaded_gcode(printer.id, uploaded, run_id, "rodizio_mesa.3mf", 4)
+    uploaded.unlink()
+
+    hub = hubmod.TwinHub(printer.id, record=True)
+    found = await hub._resolve({"gcode_state": "PREPARE"}, "Rodizio mesa.gcode.3mf")
+    assert found is not None
+    path, source, plate = found
+    assert source == f"dispatch:{archive.id}:{run_id}" and plate == 4
+    with zipfile.ZipFile(path) as z:
+        assert z.read("Metadata/plate_4.gcode").decode() == effective
+    hub.jobs.in_process = True
+    hub.jobs.observe({"gcode_state": "PREPARE", "subtask_name": "Rodizio mesa", "gcode_file": "Metadata/plate_2.gcode"})
+    await hub.jobs._task
+    assert hub.jobs.current.status == "ready", hub.jobs.current.error
+    assert "-p4-" in hub.jobs.current.cache_name
+    assert await hub._resolve({"gcode_state": "RUNNING"}, "original") == (
+        original,
+        f"archive:{archive.id}",
+        4,
+    )
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node é o runtime do motor do twin")

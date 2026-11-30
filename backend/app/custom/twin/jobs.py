@@ -1,9 +1,7 @@
 """G-code do job em curso para o gêmeo digital: arquivo do Bambuddy (arquivo/biblioteca) -> interpretação -> pacote.
 
-Diferença em relação ao twin avulso (`3d-printing/twin/server/twin_server/jobs.py`): aqui o 3MF vem direto do disco do
-Bambuddy (o mesmo arquivo que o arquivamento baixou da impressora), sem API HTTP nem FTPS próprio. Não há plano B por
-FTPS: se o Bambuddy não arquivou o job, é porque o próprio FTPS dele falhou, e repetir a tentativa daqui só dobraria
-conexões na A1.
+O 3MF vem do disco do Bambuddy. Se o envio alterou o G-code, o gravador guarda também a placa enviada, associada
+à execução da fila. Os demais jobs usam o arquivo ou a biblioteca do Bambuddy.
 
 A interpretação roda num processo separado (spawn, um por vez, encerrado ao fim): o pico de memória do parser não fica
 no processo do Bambuddy e um G-code patológico não derruba o servidor.
@@ -188,7 +186,7 @@ class JobManager:
             if not found:
                 raise LookupError("arquivo do job não encontrado no Bambuddy (arquivo/biblioteca)")
             path, src, plate_hint = found
-            plate = plate_of(pub.get("gcode_file", ""), plate_hint or 1)
+            plate = plate_hint if src.startswith("dispatch:") else plate_of(pub.get("gcode_file", ""), plate_hint or 1)
             digest = await asyncio.to_thread(file_digest, path)
             h = f"{digest}-p{plate}-v{PARSER_VERSION}{job.firmware_tag}"
             cache = self.cache_dir / f"{h}.bin.gz"

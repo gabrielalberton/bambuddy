@@ -9499,6 +9499,7 @@ class PrintScheduler:
         # files by name only (ftp://{filename}), so they must be in the root
         remote_filename = derive_remote_filename(filename)
         remote_path = f"/{remote_filename}"
+        billing_run_id = str(uuid.uuid4())
 
         # Get FTP retry settings
         ftp_retry_enabled, ftp_retry_count, ftp_retry_delay, ftp_timeout = await get_ftp_retry_settings()
@@ -9615,6 +9616,10 @@ class PrintScheduler:
             uploaded = False
             logger.error("Queue item %s: FTP error: %s (type: %s)", item.id, e, type(e).__name__)
 
+        if uploaded and injected_path is not None:
+            from backend.app.custom.twin.dispatch import capture_uploaded_gcode
+
+            await capture_uploaded_gcode(printer.id, file_path, billing_run_id, remote_filename, effective_plate_id)
         # Clean up injected temp file after upload attempt
         if injected_path and injected_path.exists():
             injected_path.unlink(missing_ok=True)
@@ -9742,7 +9747,6 @@ class PrintScheduler:
         # rowcount==0 means the user won the race; bail out, best-effort delete
         # the file we just uploaded, do NOT send start_print.
         now_utc = datetime.now(timezone.utc)
-        billing_run_id = str(uuid.uuid4())
         # Written with the move to printing, so a retried send replaces the
         # last answer and a cancelled one leaves the row alone (#3279).
         color_substitutions = await self._color_substitutions_for(db, item)

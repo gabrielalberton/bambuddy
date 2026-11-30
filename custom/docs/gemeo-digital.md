@@ -50,9 +50,10 @@ POST /api/v1/custom/twin/{id}/trace         quadros do 3D, camera:view por cabe�
   `since_pr` só existe depois da primeira mudança de P/R observada (o hub nasce no primeiro acesso ao twin, ver limites).
 - **Sem publish**: o twin avulso mandava `pushall`; aqui o Bambuddy já faz o dele e o twin não publica nada (teste
   estático + teste com cliente falso garantem).
-- **G-code**: `running_print_archive()` do upstream (subtask_id/arquivo vinculado), depois arquivo por nome nesta
-  impressora, depois biblioteca por nome; o 3MF é lido do disco (`to_absolute_path`). **Sem FTPS próprio**: se o
-  Bambuddy não arquivou o job, o FTPS dele já falhou e repetir daqui só dobraria conexões na A1.
+- **G-code**: com a gravação ativa, o twin procura primeiro a placa enviada para a execução atual da fila. Quando o
+  Bambuddy reescreve o G-code para o rodízio de purga ou para injetar comandos, preserva os bytes da placa em
+  `<data>/custom/twin/dispatch` (rotação de 200 MB). `src:gcode` usa a origem `dispatch:<arquivo>:<execução>`.
+  Nos demais casos, procura o arquivo vinculado pelo firmware, o arquivo pelo nome e a biblioteca.
 - **Flags do firmware**: inferidas do `stg` anunciado (8 = calibração de extrusão, 1 = nivelamento), como antes.
 - **Gravações (recorder)**: `BAMBUDDY_CUSTOM_TWIN_RECORD=1` liga na inicialização do Bambuddy. O processo Node usa o
   mesmo cálculo de pose, suavização e confiança da vista 3D e grava mesmo com zero visualizadores. A câmera é consultada
@@ -68,6 +69,9 @@ Amostras da tela aberta continuam disponíveis em `src:twin`, por cliente. Use `
 `(d.view, d.samples[].seq)`. A vista pode refletir previsões locais de botões manuais e opções como `twinLead`. Fora de
 impressão, o registro do servidor acompanha os eixos que a câmera publica. Nesta montagem o Y físico continua sem
 referência. O vídeo do Frigate serve de referência para os trechos em que a posição fica vermelha.
+
+Durante uma pausa, o relógio do G-code fica congelado. O twin acompanha os eixos observados e retém a última pose
+desenhada quando a câmera perde o cabeçote. A confiança exige os três eixos observados para essa pose.
 
 Na calibração da câmera, `src:calibration` registra o identificador da rodada, a etapa e o último comando enviado com
 horário, eixos e duração estimada. As amostras de pose saem com estado `CALIBRATION` e a vista oculta a peça da

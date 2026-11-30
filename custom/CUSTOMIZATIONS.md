@@ -199,6 +199,7 @@ Chave **"Câmera | 3D"** onde o Bambuddy mostra a câmera da A1: em "3D", o quad
 | `frontend/src/api/client.ts` | `moveToTwinReference` ao lado de `homeAxes` | +3 | Reutiliza a autenticação do cliente para chamar a rota de referência da A1. |
 | `backend/app/main.py` | `PUBLIC_API_PREFIXES` | 0 (em tempo de execução) | `include_twin` acrescenta `/api/v1/custom/twin/stream/` à lista do middleware global (como `/camera/stream` está nos padrões públicos): `EventSource` não manda cabeçalho, quem valida o token é a dependência da rota. Se o upstream renomear a lista: 401 (falha fechada). |
 | `backend/app/services/bambu_mqtt.py` | `register_raw_message_handler` / `unregister_raw_message_handler` | 0 | API pública do upstream usada sem alteração (conferir a assinatura ao atualizar a base). |
+| `backend/app/services/print_scheduler.py` | `_start_print`, depois de concluir o upload e antes de apagar a cópia temporária | +5/−1 | Usa o identificador da execução para guardar a placa realmente enviada quando o G-code foi reescrito. O gravador faz isso fora do loop e informa se a cópia falhar. |
 | `backend/app/main.py` / `services/printer_manager.py` / `api/routes/library.py` | `running_print_archive`, `resolve_plate_id`, `printer_manager.get_client`, `to_absolute_path` | 0 | Funções do upstream chamadas (só leitura) para achar o 3MF do job. Conferir ao atualizar a base. |
 
 Cartão da impressora: não tem vídeo (só a miniatura do job), então não recebeu a chave. O gancho do painel de movimento fica no cartão e usa as mutações existentes.
