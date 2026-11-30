@@ -561,6 +561,7 @@ Detalhes e medições: [camera-h264](docs/camera-h264.md).
   processo ou filamento padrão de outra impressora ou de outro bico: `@BBL A1` é o 0,4 e `@BBL A1 0.2 nozzle` é o 0,2.
   Perfis de nuvem ou locais valem quando a lista de compatibilidade ou o `inherits` aponta para a A1.
 - A análise preliminar dos filamentos de projetos para outras impressoras lê os slots do projeto. O fatiamento efetivo aplica o perfil da A1. A opção é configurada no servidor para valer também para clientes com a interface antiga em cache.
+- `BAMBUDDY_CUSTOM_A1_DEFAULT_BED_TYPE=Textured PEI Plate` seleciona PEI texturizada quando a A1 fatia com os perfis do Bambuddy e o pedido deixa a chapa em automático. Uma chapa selecionada no pedido ou um projeto fatiado com seu perfil embutido segue a escolha correspondente.
 
 | Arquivo | Âncora | Efeito |
 |---|---|---|

@@ -76,6 +76,16 @@ def test_disabled_lock_does_not_require_a_nozzle(monkeypatch):
     assert fixed_a1_target(None) is None
 
 
+def test_configured_a1_plate_is_the_default_for_a_regular_slice(monkeypatch, slice_request):
+    monkeypatch.setenv("BAMBUDDY_CUSTOM_A1_DEFAULT_BED_TYPE", "Textured PEI Plate")
+    target = fixed_a1_target("0.4")
+    regular = slice_request.model_copy(update={"use_embedded_settings": False})
+    assert target.apply(regular, can_use_embedded=True).bed_type == "Textured PEI Plate"
+    chosen = regular.model_copy(update={"bed_type": "Cool Plate"})
+    assert target.apply(chosen, can_use_embedded=True).bed_type == "Cool Plate"
+    assert target.apply(slice_request, can_use_embedded=True).bed_type is None
+
+
 @pytest.mark.parametrize("diameter", [None, "0.6"])
 async def test_requires_explicit_nozzle_even_with_an_a1_printer_preset(
     db_session, monkeypatch, slice_request, diameter

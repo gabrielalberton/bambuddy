@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from fastapi import HTTPException
 
 from backend.app.custom.printer_prefs.router import NOZZLE_OPTIONS
-from backend.app.schemas.slicer import PresetRef, SliceRequest
+from backend.app.schemas.slicer import PresetRef, SliceRequest, checked_bed_type
 from backend.app.utils.printer_models import normalize_printer_model, normalize_printer_model_id
 from backend.app.utils.slicer_strings import first_slicer_string
 
@@ -104,10 +104,15 @@ class A1SliceTarget:
 
     def apply(self, request: SliceRequest, can_use_embedded: bool) -> SliceRequest:
         self.check_presets(request)
+        use_embedded = request.use_embedded_settings and can_use_embedded
+        bed_type = request.bed_type
+        if bed_type is None and not use_embedded:
+            bed_type = checked_bed_type(os.environ.get("BAMBUDDY_CUSTOM_A1_DEFAULT_BED_TYPE") or None)
         return request.model_copy(
             update={
                 "printer_preset": self.preset,
-                "use_embedded_settings": request.use_embedded_settings and can_use_embedded,
+                "use_embedded_settings": use_embedded,
+                "bed_type": bed_type,
             }
         )
 
