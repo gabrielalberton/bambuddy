@@ -590,7 +590,7 @@ Detalhes e medições: [camera-h264](docs/camera-h264.md).
 | `backend/app/main.py` | associação de início/fim, recuperação e `_cleanup_sd_card_after_print` | Reconhece o nome enviado para o arquivo do histórico e usa o caminho correspondente na limpeza do cartão. |
 | `backend/app/api/routes/slicer_presets.py`, `slicer_pipelines.py` e schemas correspondentes | listagens | Expõem os perfis de máquina permitidos por diâmetro. `list_unified_presets` passa cada nível por `only_a1_presets` (1 linha). |
 | `backend/app/api/routes/pipeline_runs.py` e `backend/app/schemas/{pipeline_run,slicer}.py` | criação, nova tentativa e requisição de fatiamento | Validam o valor explícito antes de enfileirar e repassam a escolha ao trabalho. |
-| `backend/app/services/slice_preview.py` | entrada de `get_preview_filaments` | Usa os metadados de projetos para outras impressoras. |
+| `backend/app/services/slice_preview.py` | entrada de `get_preview_filaments` | Projetos para outras impressoras não passam pelo fatiamento de teste com o perfil de origem. `backend/app/custom/plate_slots.py` lê do 3MF os slots que a placa escolhida usa (extrusora do objeto e da peça, `paint_color` e trocas de cor por camada), e o diálogo desativa as outras linhas. Sem dados suficientes, todas continuam ativas. |
 | `frontend/src/components/SliceModal.tsx`, `RunWithPipelineModal.tsx`, `pages/PipelineRunsPage.tsx` e `api/client.ts` | estado do preset, envio e nova tentativa | Montam o seletor de bico em `custom/slicing/` e usam a escolha para habilitar a ação e selecionar os perfis compatíveis. `SliceModal` toca mais de dez linhas porque o perfil alimenta os efeitos de seleção, o corpo da requisição e o filtro de pipelines. |
 
 ## Câmera nativa no menu da impressora

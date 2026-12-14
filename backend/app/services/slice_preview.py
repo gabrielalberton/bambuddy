@@ -219,7 +219,9 @@ async def get_preview_filaments(
     from backend.app.services.slicer_3mf_convert import extract_source_printer_model
 
     if a1_lock_enabled() and not is_a1(extract_source_printer_model(file_bytes)):
-        return None
+        from backend.app.custom.plate_slots import plate_used_slots
+
+        return await asyncio.to_thread(plate_used_slots, file_bytes, plate_id)
     # Hash the file as it was given to us, not as it is sent: the key
     # identifies the source file, and sanitising is deterministic, so folding
     # it in would only make two names for one thing.
