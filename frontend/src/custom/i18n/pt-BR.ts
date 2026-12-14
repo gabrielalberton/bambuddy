@@ -1,6 +1,16 @@
 // Textos do fork (pt-BR). Mesclados no i18n do upstream por ./index.ts.
 const ptBR = {
   customFixedSlicePrinter: { chooseNozzle: 'Escolha o bico' },
+  customInventorySlice: {
+    title: 'Filamentos', loading: 'Carregando seus filamentos…', expected: 'Cor do projeto',
+    missing: 'Você não tem este filamento ({{type}})', tapToSwap: 'Toque para trocar',
+    otherPreset: 'Perfil: {{name}}', grams: '{{g}} g',
+    hidden_one: '{{count}} filamento não usado por esta mesa é preenchido automaticamente.',
+    hidden_other: '{{count}} filamentos não usados por esta mesa são preenchidos automaticamente.',
+    advanced: 'Avançado: escolher perfis do fatiador', simple: 'Voltar para meus filamentos',
+    pickTitle: 'Meus filamentos', pickSubtitle: 'Slot {{slot}} do projeto · {{type}}',
+    empty: 'Nenhum filamento cadastrado no inventário.', noProfile: 'sem perfil', goodMatch: 'combina',
+  },
   customNativePlate: { title: 'Verificação da mesa', preview: 'Câmera nativa', calibrate: 'Salvar referência da mesa vazia' },
   customPlateRoi: {
     backdrop: 'Mesa vazia (referência)', corner: 'Canto {{n}}', fine: 'Ajuste fino do canto selecionado',

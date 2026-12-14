@@ -2,6 +2,16 @@
 const en = {
   nav: { penPlotter: 'Plotter' },
   customFixedSlicePrinter: { chooseNozzle: 'Choose the nozzle' },
+  customInventorySlice: {
+    title: 'Filaments', loading: 'Loading your filaments…', expected: 'Project colour',
+    missing: "You don't have this filament ({{type}})", tapToSwap: 'Tap to swap',
+    otherPreset: 'Profile: {{name}}', grams: '{{g}} g',
+    hidden_one: '{{count}} filament not used by this plate is filled in automatically.',
+    hidden_other: '{{count}} filaments not used by this plate are filled in automatically.',
+    advanced: 'Advanced: choose slicer profiles', simple: 'Back to my filaments',
+    pickTitle: 'My filaments', pickSubtitle: 'Project slot {{slot}} · {{type}}',
+    empty: 'No filament in the inventory.', noProfile: 'no profile', goodMatch: 'match',
+  },
   customNativePlate: { title: 'Build plate check', preview: 'Native camera', calibrate: 'Save empty plate reference' },
   customPlateRoi: {
     backdrop: 'Empty plate (reference)', corner: 'Corner {{n}}', fine: 'Fine adjust of the selected corner',

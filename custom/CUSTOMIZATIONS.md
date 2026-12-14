@@ -671,3 +671,24 @@ já estão na placa. Regras, grade, riscos e API em [docs/rodizio-purga.md](docs
 |---|---|---|---|
 | `backend/app/services/print_scheduler.py` | `_start_print`, logo depois do bloco `# G-code injection for auto-print systems (#422)` e antes de `if end_gcode_injected:` | +8 | Chama `rotate_before_upload`. `None` = barrado (o item já foi marcado como falho pelo `_fail_dispatch` do upstream; o `finally` do `_dispatch_one` desfaz pré-aquecimento e reservas). Senão troca `file_path`/`injected_path` pela cópia com o G-code ajustado, que o upstream apaga depois do envio como faz com a cópia da injeção de G-code. Se o upstream renomear `file_path`, `injected_path`, `effective_plate_id`, `filename` ou `_fail_dispatch`, `backend/tests/custom/test_purge_rotation_dispatch.py` falha. |
 | `backend/app/main.py` | `on_print_start`, logo depois de `print_dispatch_context.adopt(printer_id)` | +3 | Confirma o local reservado ou registra a impressão que veio de fora. Nunca levanta. |
+
+## Filamentos do inventário no Fatiar (`custom(slice)`, 2026-12-14)
+
+No diálogo Fatiar, como no app da Bambu: só aparecem os slots que a placa escolhida usa (`used_in_plate !== false`);
+cada um é casado com um carretel do inventário (não arquivado, com filamento sobrando): mesmo material, depois a
+cor mais próxima (ΔE76 em Lab ≤ 25). A linha mostra a cor do projeto, o carretel (cor, nome, material/subtipo ·
+marca, gramas restantes) e usa o preset + a cor dele. Sem carretel bom: aviso âmbar "Você não tem este filamento —
+toque para trocar". Tocar abre a lista dos meus carretéis (melhores primeiro). "Avançado" mostra as linhas de preset
+originais. Slots não usados seguem com o pré-preenchimento do upstream e continuam sendo enviados.
+
+- Preset do carretel: `matchSlotPreset` do upstream (`utils/sliceLoadedSpools.ts`) tratando o carretel como bandeja
+  (`slicer_filament_name`, ex. "Bambu PLA Lite" → `Bambu PLA Lite @BBL A1`); sem casamento, cai para
+  `Generic <material> @BBL A1` e depois `Bambu <material> Basic @BBL A1`. Carretel sem nenhum preset fica desativado na lista.
+- A escolha automática marca o slot em `explicitFilamentSlots`, para o pré-preenchimento do upstream não trocá-la.
+- Interruptor: `INVENTORY_SLICE` em `frontend/src/custom/flags.ts` (padrão `'on'`; `localStorage['custom.inventorySlice']='off'`).
+- Código: `frontend/src/custom/slicing/inventoryMatch.ts`, `InventoryFilamentRows.tsx`; testes
+  `frontend/src/custom/__tests__/inventorySlice.test.tsx`; textos `customInventorySlice` em `custom/i18n`.
+
+| Arquivo | Âncora | +/− | O que |
+|---|---|---|---|
+| `components/SliceModal.tsx` | import após o de `../custom/slicing/fixedPrinter`; `filamentSlots.map((slot, idx) => {` dentro do `) : (` após `<FilamentAnalysisSpinner` | +3 | Envolve o `map` das linhas de filamento em `<InventoryFilamentRows ...>{ ... }</InventoryFilamentRows>` (as linhas originais viram `children`, usadas no modo avançado ou com o interruptor desligado). |

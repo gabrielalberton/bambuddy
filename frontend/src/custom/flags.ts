@@ -181,3 +181,35 @@ export function areScrollableModalsEnabled(): boolean {
     return true;
   }
 }
+
+/**
+ * INVENTORY_SLICE ("filamentos do inventário" no diálogo Fatiar):
+ *  - 'on':  só os slots usados pela placa, cada um casado com um carretel do inventário;
+ *  - 'off': lista de presets do upstream.
+ * Nos testes o efetivo é 'off'; testes nossos usam setInventorySliceOverride(). No navegador:
+ *   localStorage.setItem('custom.inventorySlice', 'off')
+ */
+export type InventorySliceMode = 'on' | 'off';
+
+export const INVENTORY_SLICE: InventorySliceMode = 'on';
+
+export const INVENTORY_SLICE_STORAGE_KEY = 'custom.inventorySlice';
+
+let inventorySliceOverride: InventorySliceMode | null = null;
+
+/** Só para testes. */
+export function setInventorySliceOverride(mode: InventorySliceMode | null): void {
+  inventorySliceOverride = mode;
+}
+
+export function isInventorySliceEnabled(): boolean {
+  if (inventorySliceOverride) return inventorySliceOverride === 'on';
+  if (import.meta.env.MODE === 'test') return false;
+  try {
+    const stored = localStorage.getItem(INVENTORY_SLICE_STORAGE_KEY);
+    if (stored === 'on' || stored === 'off') return stored === 'on';
+  } catch {
+    /* localStorage indisponível */
+  }
+  return INVENTORY_SLICE === 'on';
+}

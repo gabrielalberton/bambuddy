@@ -18,6 +18,7 @@ import { useSliceJobTracker } from '../contexts/SliceJobTrackerContext';
 import { useToast } from '../contexts/ToastContext';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
 import { FixedSlicePrinter, pipelineFitsFixedPrinter, useA1Nozzle } from '../custom/slicing/fixedPrinter';
+import { InventoryFilamentRows } from '../custom/slicing/InventoryFilamentRows';
 import { PlatePickerModal } from './PlatePickerModal';
 import { SliceSpoolPicker } from './SliceSpoolPicker';
 import SlicerSettingsPanel, { type FilamentChoice } from './SlicerSettingsPanel';
@@ -1321,6 +1322,7 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
                   sourceName={source.filename}
                 />
               ) : (
+                <InventoryFilamentRows slots={filamentSlots} presets={filamentPresets} setPresets={setFilamentPresets} setColours={setFilamentColours} explicitSlots={explicitFilamentSlots} data={presetsQuery.data} index={filamentNameIndex} selectedPrinterName={selectedPrinterName} compatIndex={compatIndex} ready={!waitingForNozzle} disabled={isEnqueuing || useEmbedded || waitingForNozzle}>{
                 filamentSlots.map((slot, idx) => {
                   // Slots flagged by the backend as not used by the
                   // picked plate are auto-picked from project metadata
@@ -1380,6 +1382,7 @@ export function SliceModal({ source, onClose, defaultAutoArrange = false }: Slic
                     />
                   );
                 })
+                }</InventoryFilamentRows>
               )}
                 </div>
 
